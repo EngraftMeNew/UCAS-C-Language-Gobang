@@ -45,13 +45,13 @@ int is_legal_move(int row, int col, int color)
             board[row][col] = 0;
             return 0;
         }
-        PatternStat ps = {0};
-        analyze_point_patterns(row, col, color, &ps);
+        PatternStat *stat = &ps[color][row][col];
+        analyze_point_patterns(row, col, color, stat);
         board[row][col] = 0;
         // 禁手判断
-        if (ps.live_four + ps.rush_four >= 2)
+        if (stat->live_four + stat->rush_four >= 2)
             return 0; // 四四禁手
-        if (ps.live_three >= 2)
+        if (stat->live_three >= 2)
             return 0; // 双活三禁手
     }
     return 1;
@@ -134,7 +134,8 @@ int match_pattern(const char *line, int center_idx, const char *pattern)
         norm[i] = (line[i] == '3') ? '2' : line[i];
     norm[n] = '\0';
 
-    unsigned int used_start[LINE_LEN] = {0};
+    unsigned int used_masks[LINE_LEN * 8] = {0};
+    int used_cnt = 0;
     int cnt = 0;
     //  iterate alternatives separated by '|'
     const char *p = pattern;
@@ -165,11 +166,29 @@ int match_pattern(const char *line, int center_idx, const char *pattern)
                     }
                 }
                 if (ok)
-                    if (!used_start[s])
+                {
+                    unsigned int mask = 0;
+                    for (int k = 0; k < m; k++)
                     {
-                        used_start[s] = 1;
+                        if (norm[s + k] == '1')
+                            mask |= 1u << (s + k);
+                    }
+                    int seen = 0;
+                    for (int i = 0; i < used_cnt; i++)
+                    {
+                        if (used_masks[i] == mask)
+                        {
+                            seen = 1;
+                            break;
+                        }
+                    }
+                    if (!seen)
+                    {
+                        if (used_cnt < (int)(sizeof(used_masks) / sizeof(used_masks[0])))
+                            used_masks[used_cnt++] = mask;
                         cnt++;
                     }
+                }
             }
         }
 

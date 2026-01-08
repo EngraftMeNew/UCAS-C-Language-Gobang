@@ -53,9 +53,8 @@ typedef struct
     int sleep_three;
 } PatternStat; // 统计这个点所有方向上的棋形数量
 
-extern PatternStat ps_black[SIZE][SIZE];
-extern PatternStat ps_white[SIZE][SIZE];
-// ps_[r][c] 表示：假设 color 落在 (r,c) 后，该点四方向的 PatternStat
+extern PatternStat ps[3][SIZE][SIZE];
+// ps[color][r][c] 表示：假设 color 落在 (r,c) 后，该点四方向的 PatternStat
 
 void init_pattern_stats(void);
 extern const char *pattern_live_four;

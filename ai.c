@@ -83,8 +83,8 @@ int eval_move(int row, int col, int color)
         return INT_MAX / 4;
     }
 
-    PatternStat me = {0};
-    analyze_point_patterns(row, col, color, &me);
+    PatternStat *me = &ps[color][row][col];
+    analyze_point_patterns(row, col, color, me);
 
     // 撤销
     board[row][col] = 0;
@@ -95,13 +95,13 @@ int eval_move(int row, int col, int color)
     if (is_legal_move(row, col, opp))
     {
         board[row][col] = opp;
-        PatternStat him = {0};
-        analyze_point_patterns(row, col, opp, &him);
+        PatternStat *him = &ps[opp][row][col];
+        analyze_point_patterns(row, col, opp, him);
         board[row][col] = 0;
-        def = pattern_score(&him);
+        def = pattern_score(him);
     }
 
-    return pattern_score(&me) + (def * 8 / 10); // 防守权重 0.8，你可调
+    return pattern_score(me) + (def * 8 / 10); 
 }
 
 void pve()
