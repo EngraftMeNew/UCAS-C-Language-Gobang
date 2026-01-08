@@ -7,6 +7,9 @@
 #include "head.h"
 #include "config.h"
 #include <stdio.h>
+#include <string.h>
+
+int human_color;
 
 const char play1Pic[] = "●"; // 黑棋子;
 const char play1CurrentPic[] = "▲";
@@ -56,22 +59,47 @@ int main()
 #endif
     init_pattern_stats();
     initBoard();
-    int mode = 0;
+    char mode_str[8];
     printf("==============================\n");
     printf("please input your mode choose:\n");
     printf("1 for pvp\n");
-    printf("2 for pvp\n");
+    printf("2 for pve\n");
     printf("==============================\n");
     printf("Your choice: ");
-    scanf("%d", &mode);
-    DisplayBoard();
-    if (mode == 1)
+    scanf("%7s", mode_str);
+    if (strcmp(mode_str, "pvp") == 0 || mode_str[0] == '1')
     {
+        DisplayBoard();
         pvp();
     }
-    else if (mode == 2)
+    else if (strcmp(mode_str, "pve") == 0 || mode_str[0] == '2')
     {
         // TODO:pve模式待补充
+        char color_str[8];
+        human_color = BLACK;
+        while (1)
+        {
+            printf("==============================\n");
+            printf("please choose your color:\n");
+            printf("1 for black\n");
+            printf("2 for white\n");
+            printf("==============================\n");
+            printf("Your choice: ");
+            scanf("%7s", color_str);
+            if (strcmp(color_str, "black") == 0 || color_str[0] == '1')
+            {
+                human_color = BLACK;
+                break;
+            }
+            if (strcmp(color_str, "white") == 0 || color_str[0] == '2')
+            {
+                human_color = WHITE;
+                break;
+            }
+            printf("Invalid choice. Try again.\n");
+        }
+        DisplayBoard();
+        pve();
     }
     return 0;
 }

@@ -24,6 +24,7 @@ extern const char Display_EmptyBoard[SIZE][SIZE * CHARSIZE + 1];
 extern const int dirs[4][2];
 /*attention: dx 对应col dy对应row*/
 
+extern int human_color;
 /*===========================棋盘维护相关===========================*/
 
 extern int last_row_black;
@@ -60,7 +61,7 @@ void init_pattern_stats(void);
 extern const char *pattern_live_four;
 extern const char *pattern_rush_four;
 extern const char *pattern_live_three;
-//extern const char *pattern_sleep_three;
+// extern const char *pattern_sleep_three;
 
 int extract_line(int row, int col, int dx, int dy, int color, char line[LINE_LEN + 1], int *center_idx);
 int match_pattern(const char *line, int center_idx, const char *pattern);
@@ -70,5 +71,5 @@ void analyze_point_patterns(int row, int col, int color, PatternStat *out);     
 
 /*===========================对战相关===========================*/
 void pvp(void);
-// void pve(void);
+void pve();
 #endif
