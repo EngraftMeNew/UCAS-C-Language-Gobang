@@ -26,7 +26,7 @@ int is_legal_move(int row, int col, int color)
         return 0;
     if (board[row][col] != 0)
         return 0;
-    // TODO:加入黑棋的禁手判断
+    // 黑棋的禁手判断
     if (color == BLACK)
     {
         int max_len = 0;
@@ -137,22 +137,21 @@ int match_pattern(const char *line, int center_idx, const char *pattern)
     unsigned int used_masks[LINE_LEN * 8] = {0};
     int used_cnt = 0;
     int cnt = 0;
-    //  iterate alternatives separated by '|'
+    //  通过 '|' 分隔
     const char *p = pattern;
     while (*p)
     {
-        // alt starts at p, ends before '|' or '\0'
         const char *q = p;
         while (*q && *q != '|')
             q++;
-        int m = (int)(q - p); // length of this alternative
+        int m = (int)(q - p);
 
         if (m > 0)
         {
-            // try every start position s in norm where substring length m fits
+            // 扫描整个line
             for (int s = 0; s + m <= n; s++)
             {
-                // must cover center_idx
+                // 必须覆盖中心点
                 if (!(s <= center_idx && center_idx < s + m))
                     continue;
 
@@ -192,7 +191,7 @@ int match_pattern(const char *line, int center_idx, const char *pattern)
             }
         }
 
-        // move to next alternative
+        // 下一个pattern
         p = (*q == '|') ? (q + 1) : q;
     }
     return cnt;

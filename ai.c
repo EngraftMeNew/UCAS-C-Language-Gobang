@@ -101,7 +101,7 @@ int eval_move(int row, int col, int color)
         def = pattern_score(him);
     }
 
-    return pattern_score(me) + (def * 8 / 10); 
+    return pattern_score(me) + (def * 8 / 10);
 }
 
 void pve()

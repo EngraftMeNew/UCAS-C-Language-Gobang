@@ -49,6 +49,9 @@ const int dirs[4][2] = { //{dx,dy}
 /*attention: dx 对应col dy对应row*/
 
 PatternStat ps[3][SIZE][SIZE];
+// 对于白棋，每次更新 ps[2][r][c]
+// 对于黑棋，每次在禁手中更新 ps[1][r][c],之后就不更新了
+//  ps[color][r][c] 表示：假设 color 落在 (r,c) 后，该点四方向的 PatternStat
 
 int main()
 {
