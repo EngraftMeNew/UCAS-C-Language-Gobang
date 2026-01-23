@@ -92,43 +92,6 @@ int pattern_score(const PatternStat *ps)
     return s;
 }
 
-int eval_move(int row, int col, int color)
-{
-    if (!is_legal_move(row, col, color))
-        return INT_MIN / 4;
-
-    // 试落子
-    board[row][col] = color;
-
-    // five_check 里，黑棋不能长连
-    //  直接成五：最高分
-    if (five_check(row, col, color))
-    {
-        board[row][col] = 0;
-        return INT_MAX / 4;
-    }
-
-    PatternStat *me = &ps[color][row][col];
-    analyze_point_patterns(row, col, color, me);
-
-    // 撤销
-    board[row][col] = 0;
-
-    // 防守：如果对手在这里下很强，我也应该优先占掉
-    int opp = opposite_color(color);
-    int def = 0;
-    if (is_legal_move(row, col, opp))
-    {
-        board[row][col] = opp;
-        PatternStat *him = &ps[opp][row][col];
-        analyze_point_patterns(row, col, opp, him);
-        board[row][col] = 0;
-        def = pattern_score(him);
-    }
-
-    return pattern_score(me) + (def * 8 / 10);
-}
-
 void pve()
 {
     static int seeded = 0;
@@ -252,6 +215,7 @@ static int gen_attack_moves(int atk_color, Move moves[], int max_moves)
         else
         {
             PatternStat stat;
+            memset(&stat, 0, sizeof(PatternStat));
             analyze_point_patterns(r, c, atk_color, &stat);
             if (stat.live_four > 0)
                 threat = 2;
@@ -292,6 +256,7 @@ static int gen_defense_moves(int atk_color, int def_color, int last_r, int last_
     int win_cnt = 0;
     int atk_cand[SIZE * SIZE][2]; // 进攻方候选点
     int cand_cnt = get_candidates(atk_color, atk_cand);
+    // 这里处理了活四，冲四的防守
     for (int i = 0; i < cand_cnt; i++)
     {
         int r = atk_cand[i][0];
@@ -318,6 +283,8 @@ static int gen_defense_moves(int atk_color, int def_color, int last_r, int last_
         return 1;
     }
 
+    /*当未出现一步成五且围绕 last 的活三匹配为空时，在 last 附近半径 3
+    同行/同列/同斜线上筛选合法防守点，若仍无解则返回 -1。*/
     int count = 0;
     for (int dir = 0; dir < 4 && count < max_moves; dir++)
     {
@@ -364,7 +331,31 @@ static int gen_defense_moves(int atk_color, int def_color, int last_r, int last_
     }
 
     if (count == 0)
-        return -1; // no forced defense found
+    {
+        int local_count = 0;
+        const int radius = 3;
+        for (int dr = -radius; dr <= radius; dr++)
+        {
+            for (int dc = -radius; dc <= radius; dc++)
+            {
+                int rr = last_r + dr;
+                int cc = last_c + dc;
+                if (!is_in_board(rr, cc))
+                    continue;
+                if (board[rr][cc] != EMPTY)
+                    continue;
+                if (rr != last_r && cc != last_c && (rr - last_r) != (cc - last_c) && (rr - last_r) != -(cc - last_c))
+                    continue; // 只考虑横竖斜方向
+                if (!is_legal_move(rr, cc, def_color))
+                    continue;
+                if (local_count < max_moves)
+                    add_unique_move(moves, &local_count, rr, cc);
+            }
+        }
+        if (local_count == 0)
+            return -1;
+        return local_count;
+    }
 
     return count;
 }
