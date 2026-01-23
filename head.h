@@ -24,6 +24,7 @@ extern const char Display_EmptyBoard[SIZE][SIZE * CHARSIZE + 1];
 extern const int dirs[4][2];
 /*attention: dx 对应col dy对应row*/
 
+extern int turn;
 extern int human_color;
 /*===========================棋盘维护相关===========================*/
 
@@ -71,4 +72,12 @@ void analyze_point_patterns(int row, int col, int color, PatternStat *out);     
 /*===========================对战相关===========================*/
 void pvp(void);
 void pve();
+
+/*===========================AI相关===========================*/
+int ai_random_move(int color, int *out_row, int *out_col);
+int pattern_score(const PatternStat *ps);
+
+int get_candidates(int color, int out_list[SIZE * SIZE][2]);
+int search_kill(int color, int depth, int *best_move);
+int minimax(int color, int depth, int alpha, int beta, int *best_move);
 #endif

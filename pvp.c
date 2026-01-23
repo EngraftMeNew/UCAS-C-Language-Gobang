@@ -1,13 +1,10 @@
-/*
-用来供人人对战
-*/
-
 #include "head.h"
+#include "config.h"
 #include <stdio.h>
 
 void pvp()
 {
-    int turn = BLACK; // 1 for black, 2 for white
+    turn = BLACK; // 1 for black, 2 for white
     while (1)
     {
         printf("Player %d's turn. Please input your move (row col): ", turn);

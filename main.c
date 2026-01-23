@@ -11,6 +11,8 @@
 
 int human_color;
 
+int turn = BLACK; // 1 for black, 2 for white
+
 const char play1Pic[] = "●"; // 黑棋子;
 const char play1CurrentPic[] = "▲";
 
@@ -78,7 +80,6 @@ int main()
     }
     else if (strcmp(mode_str, "pve") == 0 || mode_str[0] == '2')
     {
-        // TODO:pve模式待补充
         char color_str[8];
         human_color = BLACK;
         while (1)
@@ -98,6 +99,12 @@ int main()
             if (strcmp(color_str, "white") == 0 || color_str[0] == '2')
             {
                 human_color = WHITE;
+                // 如果AI下黑棋，那么就落在中心点
+                board[SIZE / 2][SIZE / 2] = BLACK;
+                last_row_black = SIZE / 2;
+                last_col_black = SIZE / 2;
+                last_color = BLACK;
+                turn = WHITE;
                 break;
             }
             printf("Invalid choice. Try again.\n");
