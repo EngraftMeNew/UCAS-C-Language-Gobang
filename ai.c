@@ -97,7 +97,7 @@ int eval_move(int row, int col, int color)
     if (!is_legal_move(row, col, color))
         return INT_MIN / 4;
 
-    // 试落�?
+    // 试落子
     board[row][col] = color;
 
     // five_check 里，黑棋不能长连
@@ -364,12 +364,7 @@ static int gen_defense_moves(int atk_color, int def_color, int last_r, int last_
     }
 
     if (count == 0)
-    {
-        int def_cand[SIZE * SIZE][2];
-        int def_cnt = get_candidates(def_color, def_cand);
-        for (int i = 0; i < def_cnt && count < max_moves; i++)
-            add_unique_move(moves, &count, def_cand[i][0], def_cand[i][1]);
-    }
+        return -1; // no forced defense found
 
     return count;
 }
@@ -422,6 +417,11 @@ int search_kill(int color, int depth, int *best_move)
                 best_move[1] = c;
             }
             return 1;
+        }
+        if (def_cnt < 0)
+        {
+            board[r][c] = EMPTY;
+            continue;
         }
 
         int all_fail = 1;
