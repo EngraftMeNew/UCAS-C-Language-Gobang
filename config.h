@@ -4,7 +4,6 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 #include <stdio.h>
-#include "config.h"
 
 #define BOARD_SIZE 15
 #define SIZE BOARD_SIZE

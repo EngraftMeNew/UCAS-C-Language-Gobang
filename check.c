@@ -24,6 +24,7 @@ int is_in_board(int row, int col)
 // 黑棋有五连解禁
 int is_legal_move(int row, int col, int color)
 {
+    int exists_five = 0;
     if (!is_in_board(row, col))
         return 0;
     if (board[row][col] != 0)
@@ -38,9 +39,14 @@ int is_legal_move(int row, int col, int color)
             int len = count_continuous(row, col, dirs[i][0], dirs[i][1], color);
             if (len == 5)
             {
-                board[row][col] = 0; // 五连强制解禁
+                exists_five = 1;
             }
             max_len = fmax(len, max_len);
+        }
+        if (exists_five)
+        {
+            board[row][col] = 0;
+            return 1; // 有五连不禁手
         }
         if (max_len > 5)
         {
