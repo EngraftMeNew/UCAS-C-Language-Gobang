@@ -93,6 +93,23 @@ int pattern_score(const PatternStat *ps)
     return s;
 }
 
+static int ai_move(int color, int *out_row, int *out_col)
+{
+    int best[2];
+    if (search_kill(color, AI_MAX_DEPTH, best))
+    {
+        if (is_legal_move(best[0], best[1], color))
+        {
+            if (out_row)
+                *out_row = best[0];
+            if (out_col)
+                *out_col = best[1];
+            return apply_move(best[0], best[1], color);
+        }
+    }
+    return ai_random_move(color, out_row, out_col);
+}
+
 void pve()
 {
     static int seeded = 0;
@@ -115,7 +132,7 @@ void pve()
             int row = -1;
             int col = -1;
             printf("AI %d's turn.\n", turn);
-            if (!ai_random_move(turn, &row, &col))
+            if (!ai_move(turn, &row, &col))
             {
                 printf("No legal moves left. Draw.\n");
                 break;
