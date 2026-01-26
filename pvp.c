@@ -8,9 +8,10 @@ void pvp()
     while (1)
     {
         printf("Player %d's turn. Please input your move (row col): ", turn);
-        input_move(turn);
-
+        int moved = input_move(turn);
         DisplayBoard();
+        if (!moved)
+            continue;
         turn = opposite_color(turn);
         if (five_check(last_color == BLACK ? last_row_black : last_row_white,
                        last_color == BLACK ? last_col_black : last_col_white,

@@ -50,6 +50,7 @@ static int apply_move(int row, int col, int color)
         last_col_white = col;
     }
     last_color = color;
+    record_move(row, col, color);
     return 1;
 }
 
@@ -103,10 +104,11 @@ void pve()
 
     while (1)
     {
+        int moved = 1;
         if (turn == human_color)
         {
             printf("Player %d's turn. Please input your move (row col): ", turn);
-            input_move(turn);
+            moved = input_move(turn);
         }
         else
         {
@@ -122,6 +124,8 @@ void pve()
         }
 
         DisplayBoard();
+        if (!moved)
+            continue;
         if (five_check(last_color == BLACK ? last_row_black : last_row_white,
                        last_color == BLACK ? last_col_black : last_col_white,
                        last_color))

@@ -1,6 +1,3 @@
-/*
-棋形/禁手检查
-*/
 #include "config.h"
 #include "head.h"
 #include <stdio.h>

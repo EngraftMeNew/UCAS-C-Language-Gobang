@@ -1,6 +1,3 @@
-/*
-参数配置
-*/
 #ifndef CONFIG_H
 #define CONFIG_H
 #include <stdio.h>

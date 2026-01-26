@@ -1,6 +1,3 @@
-/*
-主函数，模式选择
-*/
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -104,6 +101,7 @@ int main()
                 last_row_black = SIZE / 2;
                 last_col_black = SIZE / 2;
                 last_color = BLACK;
+                record_move(SIZE / 2, SIZE / 2, BLACK);
                 turn = WHITE;
                 break;
             }

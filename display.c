@@ -1,7 +1,3 @@
-/*
-显示与UI
-*/
-
 #include "config.h"
 #include "head.h"
 #include <stdio.h>

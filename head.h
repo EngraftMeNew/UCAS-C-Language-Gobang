@@ -1,6 +1,3 @@
-/*
-总头文件，定义各种变量和函数
-*/
 #ifndef HEAD_H
 #define HEAD_H
 
@@ -33,12 +30,15 @@ extern int last_col_black;
 extern int last_row_white;
 extern int last_col_white;
 extern int last_color;
+extern int move_count;
 
 void initBoard(void);
 void DisplayBoard(void);
 // void init_board(void);
 // void display_board(void);
-void input_move(int turn);
+int input_move(int turn);
+void record_move(int row, int col, int color);
+int undo_moves(int steps);
 int is_in_board(int row, int col);
 int is_legal_move(int row, int col, int color);
 int count_continuous(int row, int col, int dx, int dy, int color); // 某一方向上连续棋子
