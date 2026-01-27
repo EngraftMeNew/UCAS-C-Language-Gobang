@@ -321,6 +321,9 @@ static int gen_defense_moves(int atk_color, int def_color, int last_r, int last_
             int seg_len = next ? (int)(next - seg) : (int)strlen(seg);
             for (int s = 0; s + seg_len <= line_len; s++)
             {
+                // 中心点必须在当前匹配段内
+                if (!(s <= center && center < s + seg_len))
+                    continue;
                 int ok = 1;
                 for (int k = 0; k < seg_len; k++)
                 {
