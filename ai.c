@@ -96,10 +96,57 @@ int pattern_score(const PatternStat *ps)
 
 // AI落子
 // 先算杀，再minimax，最后随机
-static int ai_move(int color, int *out_row, int *out_col)
+int ai_move(int color, int *out_row, int *out_col)
 {
+    // 开局处理
+    if (move_count == 0 && color == BLACK)
+    {
+        int r = SIZE / 2;
+        int c = SIZE / 2;
+        if (out_row)
+            *out_row = r;
+        if (out_col)
+            *out_col = c;
+        return apply_move(r, c, color);
+    }
+    if (move_count == 1 && color == WHITE)
+    {
+        int best_r = -1, best_c = -1;
+        int best_s = INT_MIN;
+        int base_r = last_row_black;
+        int base_c = last_col_black;
+        for (int dr = -1; dr <= 1; dr++)
+        {
+            for (int dc = -1; dc <= 1; dc++)
+            {
+                if (dr == 0 && dc == 0)
+                    continue;
+                int r = base_r + dr;
+                int c = base_c + dc;
+                if (!is_in_board(r, c))
+                    continue;
+                if (!is_legal_move(r, c, color))
+                    continue;
+                int s = eval_move(r, c, color);
+                if (s > best_s)
+                {
+                    best_s = s;
+                    best_r = r;
+                    best_c = c;
+                }
+            }
+        }
+        if (best_r != -1)
+        {
+            if (out_row)
+                *out_row = best_r;
+            if (out_col)
+                *out_col = best_c;
+            return apply_move(best_r, best_c, color);
+        }
+    }
     int best[2];
-    if (search_kill(color, AI_MAX_DEPTH, best))
+    if (search_kill(color, AI_KILL_DEPTH, best))
     {
         if (is_legal_move(best[0], best[1], color))
         {
@@ -110,7 +157,7 @@ static int ai_move(int color, int *out_row, int *out_col)
             return apply_move(best[0], best[1], color);
         }
     }
-    int score = minimax(color, AI_MAX_DEPTH, -INF_SCORE, INF_SCORE, best);
+    int score = minimax(color, AI_SEARCH_DEPTH, -INF_SCORE, INF_SCORE, best);
     if (score > -INF_SCORE / 2 && is_legal_move(best[0], best[1], color))
     {
         if (out_row)
@@ -659,7 +706,7 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
     if (cnt == 0)
         return evaluate_board(root_color);
 
-    // 敌方走法评分+排序
+    // 当前走子方的走法评分+排序（用于 move ordering）
     ScoredMove scored[SIZE * SIZE];
     int scnt = 0;
     for (int i = 0; i < cnt; i++)

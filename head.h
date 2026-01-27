@@ -78,6 +78,7 @@ int ai_random_move(int color, int *out_row, int *out_col);
 int pattern_score(const PatternStat *ps);
 int eval_move(int r, int c, int color);
 int evaluate_board(int color);
+int ai_move(int color, int *out_row, int *out_col);
 
 int get_candidates(int color, int out_list[SIZE * SIZE][2]);
 int search_kill(int color, int depth, int *best_move);
