@@ -17,14 +17,14 @@ static void put_cell(char rowbuf[], int col, const char *utf8_piece)
 
 void DisplayBoard(void)
 {
-    // 1) 先把空棋盘模板复制到显示棋盘
+    // 先把空棋盘模板复制到显示棋盘
     for (int r = 0; r < SIZE; r++)
     {
         memcpy(Display_Board[r], Display_EmptyBoard[r], SIZE * CHARSIZE);
         Display_Board[r][SIZE * CHARSIZE] = '\0';
     }
 
-    // 2) 把棋子写进去
+    //  把棋子写进去
     for (int r = 0; r < SIZE; r++)
     {
         for (int c = 0; c < SIZE; c++)
@@ -50,12 +50,12 @@ void DisplayBoard(void)
         }
     }
 
-    // 3) 清屏
+    // 清屏
     // system("cls");
 
-    // 4) 打印
+    // 打印
 
-    // === 4) 打印每行：行号 + 棋盘行 ===
+    // === 打印每行：行号 + 棋盘行 ===
     for (int r = 0; r < SIZE; r++)
     {
         printf("%2d ", 15 - r); // 行号

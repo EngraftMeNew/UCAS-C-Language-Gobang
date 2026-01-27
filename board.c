@@ -1,5 +1,6 @@
 #include "config.h"
 #include "head.h"
+#include <stdio.h>
 
 int board[BOARD_SIZE][BOARD_SIZE];
 int move_history[SIZE * SIZE][3];
@@ -27,6 +28,9 @@ void initBoard()
     last_row_white = -1;
     last_col_white = -1;
     last_color = 0;
+    FILE *f = fopen("record.txt", "w");
+    if (f)
+        fclose(f);
 }
 
 void record_move(int row, int col, int color)
@@ -37,6 +41,12 @@ void record_move(int row, int col, int color)
     move_history[move_count][1] = col;
     move_history[move_count][2] = color;
     move_count++;
+    FILE *f = fopen("record.txt", "a");
+    if (f)
+    {
+        fprintf(f, "%s:%d%c\n", color == BLACK ? "black" : "white", row + 1, 'a' + col);
+        fclose(f);
+    }
 }
 
 int undo_moves(int steps)

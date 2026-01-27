@@ -16,6 +16,11 @@ typedef struct
 } Move;
 
 static const int INF_SCORE = 1000000000;
+static int pick_block_move(int color, int out_move[2]);
+static int collect_immediate_fives(int color, int out[][2], int limit);
+static int threat_type_at(int r, int c, int color, PatternStat *out_stat);
+static int exists_immediate_five(int color, int pos[2]);
+static int has_urgent_threat(void);
 
 // 检测某点周围radius范围内是否有棋子
 static int has_neighbor(int row, int col, int radius)
@@ -145,6 +150,27 @@ int ai_move(int color, int *out_row, int *out_col)
             return apply_move(best_r, best_c, color);
         }
     }
+    int win_now[2];
+    if (exists_immediate_five(color, win_now))
+    {
+        if (out_row)
+            *out_row = win_now[0];
+        if (out_col)
+            *out_col = win_now[1];
+        return apply_move(win_now[0], win_now[1], color);
+    }
+    int opp = opposite_color(color);
+    int opp_wins[2][2];
+    int opp_cnt = collect_immediate_fives(opp, opp_wins, 2);
+    if (opp_cnt > 0)
+    {
+        if (out_row)
+            *out_row = opp_wins[0][0];
+        if (out_col)
+            *out_col = opp_wins[0][1];
+        return apply_move(opp_wins[0][0], opp_wins[0][1], color);
+    }
+
     int best[2];
     if (search_kill(color, AI_KILL_DEPTH, best))
     {
@@ -156,6 +182,15 @@ int ai_move(int color, int *out_row, int *out_col)
                 *out_col = best[1];
             return apply_move(best[0], best[1], color);
         }
+    }
+    int block[2];
+    if (pick_block_move(color, block))
+    {
+        if (out_row)
+            *out_row = block[0];
+        if (out_col)
+            *out_col = block[1];
+        return apply_move(block[0], block[1], color);
     }
     int score = minimax(color, AI_SEARCH_DEPTH, -INF_SCORE, INF_SCORE, best);
     if (score > -INF_SCORE / 2 && is_legal_move(best[0], best[1], color))
@@ -242,27 +277,105 @@ int get_candidates(int color, int out_list[SIZE * SIZE][2]) // 0 for row, 1 for 
 }
 
 // 检测直接活五
+static int collect_immediate_fives(int color, int out[][2], int limit)
+{
+    const int radius = 2;
+    int max_out = (limit > 0) ? limit : (SIZE * SIZE);
+    int count = 0;
+    for (int r = 0; r < SIZE; r++)
+    {
+        for (int c = 0; c < SIZE; c++)
+        {
+            if (board[r][c] != EMPTY)
+                continue;
+            if (!has_neighbor(r, c, radius))
+                continue;
+            if (!is_legal_move(r, c, color))
+                continue;
+            board[r][c] = color;
+            int win = five_check(r, c, color);
+            board[r][c] = EMPTY;
+            if (!win)
+                continue;
+            if (out && count < max_out)
+            {
+                out[count][0] = r;
+                out[count][1] = c;
+            }
+            count++;
+            if (count >= max_out)
+                return count;
+        }
+    }
+    return count;
+}
+
+static int threat_type_at(int r, int c, int color, PatternStat *out_stat)
+{
+    const int radius = 2;
+    if (board[r][c] != EMPTY)
+        return -1;
+    if (!has_neighbor(r, c, radius))
+        return -1;
+    if (!is_legal_move(r, c, color))
+        return -1;
+
+    board[r][c] = color;
+    if (five_check(r, c, color))
+    {
+        board[r][c] = EMPTY;
+        if (out_stat)
+            memset(out_stat, 0, sizeof(PatternStat));
+        return 4;
+    }
+
+    PatternStat stat;
+    memset(&stat, 0, sizeof(PatternStat));
+    analyze_point_patterns(r, c, color, &stat);
+    board[r][c] = EMPTY;
+
+    if (out_stat)
+        *out_stat = stat;
+    if (stat.live_four > 0)
+        return 3;
+    if (stat.rush_four > 0)
+        return 2;
+    if (stat.live_three > 0)
+        return 1;
+    return 0;
+}
+
 static int exists_immediate_five(int color, int pos[2])
 {
-    int cand[SIZE * SIZE][2];
-    int cnt = get_candidates(color, cand);
-    for (int i = 0; i < cnt; i++)
+    int wins[2][2];
+    int cnt = collect_immediate_fives(color, wins, 2);
+    if (cnt <= 0)
+        return 0;
+    if (pos)
     {
-        int r = cand[i][0];
-        int c = cand[i][1];
-        if (!is_legal_move(r, c, color))
-            continue;
-        board[r][c] = color;
-        int win = five_check(r, c, color);
-        board[r][c] = EMPTY;
-        if (win)
+        pos[0] = wins[0][0];
+        pos[1] = wins[0][1];
+    }
+    return 1;
+}
+
+static int has_urgent_threat(void)
+{
+    if (collect_immediate_fives(BLACK, NULL, 1) > 0)
+        return 1;
+    if (collect_immediate_fives(WHITE, NULL, 1) > 0)
+        return 1;
+    for (int r = 0; r < SIZE; r++)
+    {
+        for (int c = 0; c < SIZE; c++)
         {
-            if (pos)
-            {
-                pos[0] = r;
-                pos[1] = c;
-            }
-            return 1;
+            PatternStat stat;
+            int t_black = threat_type_at(r, c, BLACK, &stat);
+            if (t_black >= 2)
+                return 1;
+            int t_white = threat_type_at(r, c, WHITE, &stat);
+            if (t_white >= 2)
+                return 1;
         }
     }
     return 0;
@@ -274,6 +387,20 @@ static int move_cmp_desc(const void *a, const void *b)
     const Move *ma = (const Move *)a;
     const Move *mb = (const Move *)b;
     return mb->threat - ma->threat;
+}
+
+typedef struct
+{
+    int r;
+    int c;
+    int score;
+} ScoredPoint;
+
+static int scored_point_cmp_desc(const void *a, const void *b)
+{
+    const ScoredPoint *pa = (const ScoredPoint *)a;
+    const ScoredPoint *pb = (const ScoredPoint *)b;
+    return pb->score - pa->score;
 }
 
 // 生成进攻性落子列表，按威胁程度降序排列
@@ -383,28 +510,10 @@ void collect_pattern_blocks(const char *line, int center, const char *pattern,
 // 防守方落子
 int gen_defense_moves(int atk_color, int def_color, int last_r, int last_c, Move moves[], int max_moves)
 {
-    int win_pts[SIZE * SIZE][2]; // 至多这么多赢法
-    int win_cnt = 0;
-    int atk_cand[SIZE * SIZE][2]; // 进攻方候选点
-    int cand_cnt = get_candidates(atk_color, atk_cand);
-    // 这里处理了活四，冲四的防守
-    for (int i = 0; i < cand_cnt; i++)
-    {
-        int r = atk_cand[i][0];
-        int c = atk_cand[i][1];
-        if (!is_legal_move(r, c, atk_color))
-            continue;
-        board[r][c] = atk_color;
-        if (five_check(r, c, atk_color))
-        {
-            win_pts[win_cnt][0] = r;
-            win_pts[win_cnt][1] = c;
-            win_cnt++;
-        }
-        board[r][c] = EMPTY;
-        if (win_cnt >= 2)
-            return 0;
-    }
+    int win_pts[SIZE * SIZE][2];
+    int win_cnt = collect_immediate_fives(atk_color, win_pts, 2);
+    if (win_cnt >= 2)
+        return 0;
 
     if (win_cnt == 1)
     {
@@ -454,6 +563,35 @@ int search_kill(int color, int depth, int *best_move)
 
     Move atk_moves[SIZE * SIZE];
     int atk_cnt = gen_attack_moves(color, atk_moves, SIZE * SIZE);
+    if (atk_cnt == 0 && depth >= 2)
+    {
+        int cand[SIZE * SIZE][2];
+        int cnt = get_candidates(color, cand);
+        ScoredPoint scored[SIZE * SIZE];
+        int scnt = 0;
+        for (int i = 0; i < cnt; i++)
+        {
+            int r = cand[i][0];
+            int c = cand[i][1];
+            int s = eval_move(r, c, color);
+            if (s <= -INF_SCORE / 2)
+                continue;
+            scored[scnt].r = r;
+            scored[scnt].c = c;
+            scored[scnt].score = s;
+            scnt++;
+        }
+        qsort(scored, scnt, sizeof(ScoredPoint), scored_point_cmp_desc);
+        const int RELAX_KILL_MOVES = 8;
+        int limit = scnt < RELAX_KILL_MOVES ? scnt : RELAX_KILL_MOVES;
+        for (int i = 0; i < limit; i++)
+        {
+            atk_moves[i].r = scored[i].r;
+            atk_moves[i].c = scored[i].c;
+            atk_moves[i].threat = -1;
+        }
+        atk_cnt = limit;
+    }
 
     for (int i = 0; i < atk_cnt; i++)
     {
@@ -482,6 +620,41 @@ int search_kill(int color, int depth, int *best_move)
         if (def_cnt < 0)
         {
             board[r][c] = EMPTY;
+            continue;
+        }
+        if (def_cnt > 1)
+        {
+            int placed_r[SIZE * SIZE];
+            int placed_c[SIZE * SIZE];
+            int placed = 0;
+            for (int j = 0; j < def_cnt; j++)
+            {
+                int dr = def_moves[j].r;
+                int dc = def_moves[j].c;
+                if (!is_in_board(dr, dc))
+                    continue;
+                if (board[dr][dc] != EMPTY)
+                    continue;
+                if (!is_legal_move(dr, dc, opp_color))
+                    continue;
+                board[dr][dc] = opp_color;
+                placed_r[placed] = dr;
+                placed_c[placed] = dc;
+                placed++;
+            }
+            int res = search_kill(color, depth - 1, NULL);
+            for (int j = 0; j < placed; j++)
+                board[placed_r[j]][placed_c[j]] = EMPTY;
+            board[r][c] = EMPTY;
+            if (res)
+            {
+                if (best_move)
+                {
+                    best_move[0] = r;
+                    best_move[1] = c;
+                }
+                return 1;
+            }
             continue;
         }
 
@@ -620,14 +793,20 @@ int evaluate_board(int color)
         return -INF_SCORE;
 
     // 对方立即成五，那么我需要把它堵住
-    int opp_win[2];
-    if (exists_immediate_five(opp, opp_win))
+    int my_wins[2][2];
+    int my_win_cnt = collect_immediate_fives(color, my_wins, 2);
+    if (my_win_cnt > 0)
+        return INF_SCORE - 1;
+
+    int opp_wins[2][2];
+    int opp_win_cnt = collect_immediate_fives(opp, opp_wins, 2);
+    if (opp_win_cnt >= 2)
+        return -INF_SCORE / 2;
+    if (opp_win_cnt == 1)
     {
-        // 挡不住
-        if (!is_legal_move(opp_win[0], opp_win[1], color))
+        if (!is_legal_move(opp_wins[0][0], opp_wins[0][1], color))
             return -INF_SCORE / 2;
-        // 计算堵住的分数
-        long long block = eval_move(opp_win[0], opp_win[1], color);
+        long long block = eval_move(opp_wins[0][0], opp_wins[0][1], color);
         return clamp_score(block - INF_SCORE / 4);
     }
 
@@ -677,28 +856,41 @@ static int scored_move_cmp_desc(const void *a, const void *b)
 }
 
 // Minimax
-static int minimax_impl(int color, int depth, int alpha, int beta, int root_color, int *best_move)
+static int minimax_impl(int color, int depth, int alpha, int beta, int root_color, int root_depth, int last_r, int last_c, int pv_r, int pv_c, int allow_ext, int *best_move)
 {
-    int root_opp = opposite_color(root_color);
-    // 这里用depth来微调分数，防止同分数时走法不稳定
-    if (exists_five_on_board(root_color))
-        return INF_SCORE - depth;
-    if (exists_five_on_board(root_opp))
-        return -INF_SCORE + depth;
+    if (last_r >= 0 && last_c >= 0)
+    {
+        int last_player = opposite_color(color);
+        if (five_check(last_r, last_c, last_player))
+            return (last_player == root_color) ? (INF_SCORE - depth) : (-INF_SCORE + depth);
+    }
 
     if (depth <= 0)
-        return evaluate_board(root_color);
-
-    // 先检测算杀
-    int kill_move[2];
-    if (search_kill(color, depth, kill_move))
     {
-        if (best_move && color == root_color)
+        if (allow_ext && has_urgent_threat())
+            return minimax_impl(color, 1, alpha, beta, root_color, root_depth, last_r, last_c, -1, -1, 0, best_move);
+        return evaluate_board(root_color);
+    }
+
+    if (depth != root_depth)
+    {
+        pv_r = -1;
+        pv_c = -1;
+    }
+
+    // 根节点时尝试算杀
+    if (depth == root_depth && color == root_color)
+    {
+        int kill_move[2];
+        if (search_kill(color, AI_KILL_DEPTH, kill_move))
         {
-            best_move[0] = kill_move[0];
-            best_move[1] = kill_move[1];
+            if (best_move)
+            {
+                best_move[0] = kill_move[0];
+                best_move[1] = kill_move[1];
+            }
+            return INF_SCORE - depth;
         }
-        return (color == root_color) ? (INF_SCORE - depth) : (-INF_SCORE + depth);
     }
 
     int cand[SIZE * SIZE][2];
@@ -723,6 +915,18 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
     }
     if (scnt == 0)
         return evaluate_board(root_color);
+
+    if (pv_r >= 0 && pv_c >= 0)
+    {
+        for (int i = 0; i < scnt; i++)
+        {
+            if (scored[i].r == pv_r && scored[i].c == pv_c)
+            {
+                scored[i].score += INF_SCORE / 8;
+                break;
+            }
+        }
+    }
 
     qsort(scored, scnt, sizeof(ScoredMove), scored_move_cmp_desc);
 
@@ -759,7 +963,22 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
         last_color = color;
         turn = opposite_color(color);
 
-        int val = minimax_impl(opposite_color(color), depth - 1, alpha, beta, root_color, NULL);
+        int val;
+        int opp = opposite_color(color);
+        int opp_wins[2][2];
+        int opp_win_cnt = collect_immediate_fives(opp, opp_wins, 2);
+        if (opp_win_cnt > 0)
+        {
+            val = (opp == root_color) ? (INF_SCORE - depth) : (-INF_SCORE + depth);
+        }
+        else if (five_check(r, c, color))
+        {
+            val = (color == root_color) ? (INF_SCORE - depth) : (-INF_SCORE + depth);
+        }
+        else
+        {
+            val = minimax_impl(opp, depth - 1, alpha, beta, root_color, root_depth, r, c, -1, -1, allow_ext, NULL);
+        }
 
         board[r][c] = EMPTY;
         turn = prev_turn;
@@ -802,5 +1021,100 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
 
 int minimax(int color, int depth, int alpha, int beta, int *best_move)
 {
-    return minimax_impl(color, depth, alpha, beta, color, best_move);
+    int last_r = -1, last_c = -1;
+    if (last_color == BLACK && last_row_black >= 0)
+    {
+        last_r = last_row_black;
+        last_c = last_col_black;
+    }
+    else if (last_color == WHITE && last_row_white >= 0)
+    {
+        last_r = last_row_white;
+        last_c = last_col_white;
+    }
+
+    int pv_r = -1, pv_c = -1;
+    int best_score = evaluate_board(color);
+    int best_local[2] = {-1, -1};
+
+    for (int d = 1; d <= depth; d++)
+    {
+        int iter_best[2] = {-1, -1};
+        int score = minimax_impl(color, d, alpha, beta, color, d, last_r, last_c, pv_r, pv_c, 1, iter_best);
+        best_score = score;
+        if (iter_best[0] >= 0)
+        {
+            best_local[0] = iter_best[0];
+            best_local[1] = iter_best[1];
+            pv_r = iter_best[0];
+            pv_c = iter_best[1];
+        }
+        if (best_score >= INF_SCORE - d)
+            break;
+    }
+
+    if (best_move && best_local[0] >= 0)
+    {
+        best_move[0] = best_local[0];
+        best_move[1] = best_local[1];
+    }
+    return best_score;
+}
+
+// pick a must-block point if opponent has a strong threat (live three or better)
+static int pick_block_move(int color, int out_move[2])
+{
+    int opp = opposite_color(color);
+
+    int wins[2][2];
+    int win_cnt = collect_immediate_fives(opp, wins, 2);
+    if (win_cnt > 0)
+    {
+        if (out_move)
+        {
+            out_move[0] = wins[0][0];
+            out_move[1] = wins[0][1];
+        }
+        return 1;
+    }
+
+    int best_r = -1, best_c = -1;
+    int best_score = -INF_SCORE;
+    for (int r = 0; r < SIZE; r++)
+    {
+        for (int c = 0; c < SIZE; c++)
+        {
+            PatternStat stat;
+            int threat = threat_type_at(r, c, opp, &stat);
+            if (threat <= 0)
+                continue;
+
+            int four_cnt = stat.live_four + stat.rush_four;
+            int score = pattern_score(&stat);
+            if (four_cnt >= 2)
+                score = INF_SCORE - 2;
+            else if (threat == 3)
+                score = INF_SCORE / 2;
+            else if (threat == 2)
+                score += 50000;
+
+            if (score > best_score)
+            {
+                best_score = score;
+                best_r = r;
+                best_c = c;
+            }
+        }
+    }
+
+    if (best_r >= 0 && best_score >= 20000)
+    {
+        if (out_move)
+        {
+            out_move[0] = best_r;
+            out_move[1] = best_c;
+        }
+        return 1;
+    }
+    return 0;
 }
