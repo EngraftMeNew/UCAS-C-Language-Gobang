@@ -22,6 +22,19 @@ static int threat_type_at(int r, int c, int color, PatternStat *out_stat);
 static int exists_immediate_five(int color, int pos[2]);
 static int has_urgent_threat(void);
 
+#define AI_DIR_STAG_LIMIT 3
+#define AI_STALEMATE_WINDOW 6
+#define AI_STALEMATE_EPS 12000
+
+static int ai_last_row[3] = {-1, -1, -1};
+static int ai_last_col[3] = {-1, -1, -1};
+static int ai_last_dir[3] = {-1, -1, -1};
+static int ai_stag_count[3] = {0, 0, 0};
+static int ai_last_eval[3] = {0, 0, 0};
+static int ai_eval_hist[3][AI_STALEMATE_WINDOW];
+static int ai_eval_hist_count[3] = {0, 0, 0};
+static int ai_stalemate_mode[3] = {0, 0, 0};
+
 // 检测某点周围radius范围内是否有棋子
 static int has_neighbor(int row, int col, int radius)
 {
@@ -59,6 +72,123 @@ static int apply_move(int row, int col, int color)
     last_color = color;
     record_move(row, col, color);
     return 1;
+}
+
+static int get_ai_color(void)
+{
+    if (human_color == BLACK || human_color == WHITE)
+        return opposite_color(human_color);
+    return -1;
+}
+
+static int dir_index_delta(int dr, int dc)
+{
+    if (dr == 0 && dc != 0)
+        return 0;
+    if (dc == 0 && dr != 0)
+        return 1;
+    if (dr != 0 && abs(dr) == abs(dc))
+        return (dr * dc > 0) ? 2 : 3;
+    return -1;
+}
+
+static int direction_from_last_ai(int color, int r, int c)
+{
+    if (color < BLACK || color > WHITE)
+        return -1;
+    if (ai_last_row[color] < 0 || ai_last_col[color] < 0)
+        return -1;
+    return dir_index_delta(r - ai_last_row[color], c - ai_last_col[color]);
+}
+
+static int count_neighbors_radius(int row, int col, int color, int radius)
+{
+    int count = 0;
+    for (int dr = -radius; dr <= radius; dr++)
+    {
+        for (int dc = -radius; dc <= radius; dc++)
+        {
+            if (dr == 0 && dc == 0)
+                continue;
+            int r = row + dr;
+            int c = col + dc;
+            if (!is_in_board(r, c))
+                continue;
+            if (board[r][c] == color)
+                count++;
+        }
+    }
+    return count;
+}
+
+static void push_eval_hist(int color, int v)
+{
+    if (color < BLACK || color > WHITE)
+        return;
+    int n = ai_eval_hist_count[color];
+    if (n < AI_STALEMATE_WINDOW)
+    {
+        ai_eval_hist[color][n] = v;
+        ai_eval_hist_count[color] = n + 1;
+        return;
+    }
+    for (int i = 1; i < AI_STALEMATE_WINDOW; i++)
+        ai_eval_hist[color][i - 1] = ai_eval_hist[color][i];
+    ai_eval_hist[color][AI_STALEMATE_WINDOW - 1] = v;
+}
+
+static int compute_stalemate(int color)
+{
+    if (color < BLACK || color > WHITE)
+        return 0;
+    int n = ai_eval_hist_count[color];
+    if (n < 4)
+        return 0;
+    int min_v = ai_eval_hist[color][0];
+    int max_v = min_v;
+    for (int i = 1; i < n; i++)
+    {
+        int v = ai_eval_hist[color][i];
+        if (v < min_v)
+            min_v = v;
+        if (v > max_v)
+            max_v = v;
+    }
+    if (max_v - min_v > AI_STALEMATE_EPS)
+        return 0;
+    return ai_stag_count[color] >= AI_DIR_STAG_LIMIT;
+}
+
+static void update_ai_state_after_move(int color, int r, int c, int eval_before)
+{
+    int ai_color = get_ai_color();
+    if (color != ai_color)
+        return;
+    int new_eval = evaluate_board(color);
+    int dir = direction_from_last_ai(color, r, c);
+    int improve = new_eval - eval_before;
+    if (dir >= 0 && dir == ai_last_dir[color] && improve < 6000)
+        ai_stag_count[color]++;
+    else
+        ai_stag_count[color] = 0;
+    ai_last_dir[color] = dir;
+    ai_last_eval[color] = new_eval;
+    ai_last_row[color] = r;
+    ai_last_col[color] = c;
+    push_eval_hist(color, new_eval);
+    ai_stalemate_mode[color] = compute_stalemate(color);
+}
+
+static int apply_move_ai(int row, int col, int color, int eval_before, int *out_row, int *out_col)
+{
+    if (out_row)
+        *out_row = row;
+    if (out_col)
+        *out_col = col;
+    int ok = apply_move(row, col, color);
+    if (ok)
+        update_ai_state_after_move(color, row, col, eval_before);
+    return ok;
 }
 
 int ai_random_move(int color, int *out_row, int *out_col)
@@ -103,16 +233,15 @@ int pattern_score(const PatternStat *ps)
 // 先算杀，再minimax，最后随机
 int ai_move(int color, int *out_row, int *out_col)
 {
+    int eval_before = evaluate_board(color);
+    if (color == get_ai_color())
+        ai_stalemate_mode[color] = compute_stalemate(color);
     // 开局处理
     if (move_count == 0 && color == BLACK)
     {
         int r = SIZE / 2;
         int c = SIZE / 2;
-        if (out_row)
-            *out_row = r;
-        if (out_col)
-            *out_col = c;
-        return apply_move(r, c, color);
+        return apply_move_ai(r, c, color, eval_before, out_row, out_col);
     }
     if (move_count == 1 && color == WHITE)
     {
@@ -143,32 +272,20 @@ int ai_move(int color, int *out_row, int *out_col)
         }
         if (best_r != -1)
         {
-            if (out_row)
-                *out_row = best_r;
-            if (out_col)
-                *out_col = best_c;
-            return apply_move(best_r, best_c, color);
+            return apply_move_ai(best_r, best_c, color, eval_before, out_row, out_col);
         }
     }
     int win_now[2];
     if (exists_immediate_five(color, win_now))
     {
-        if (out_row)
-            *out_row = win_now[0];
-        if (out_col)
-            *out_col = win_now[1];
-        return apply_move(win_now[0], win_now[1], color);
+        return apply_move_ai(win_now[0], win_now[1], color, eval_before, out_row, out_col);
     }
     int opp = opposite_color(color);
     int opp_wins[2][2];
     int opp_cnt = collect_immediate_fives(opp, opp_wins, 2);
     if (opp_cnt > 0)
     {
-        if (out_row)
-            *out_row = opp_wins[0][0];
-        if (out_col)
-            *out_col = opp_wins[0][1];
-        return apply_move(opp_wins[0][0], opp_wins[0][1], color);
+        return apply_move_ai(opp_wins[0][0], opp_wins[0][1], color, eval_before, out_row, out_col);
     }
 
     int best[2];
@@ -176,32 +293,27 @@ int ai_move(int color, int *out_row, int *out_col)
     {
         if (is_legal_move(best[0], best[1], color))
         {
-            if (out_row)
-                *out_row = best[0];
-            if (out_col)
-                *out_col = best[1];
-            return apply_move(best[0], best[1], color);
+            return apply_move_ai(best[0], best[1], color, eval_before, out_row, out_col);
         }
     }
     int block[2];
     if (pick_block_move(color, block))
     {
-        if (out_row)
-            *out_row = block[0];
-        if (out_col)
-            *out_col = block[1];
-        return apply_move(block[0], block[1], color);
+        return apply_move_ai(block[0], block[1], color, eval_before, out_row, out_col);
     }
     int score = minimax(color, AI_SEARCH_DEPTH, -INF_SCORE, INF_SCORE, best);
     if (score > -INF_SCORE / 2 && is_legal_move(best[0], best[1], color))
     {
-        if (out_row)
-            *out_row = best[0];
-        if (out_col)
-            *out_col = best[1];
-        return apply_move(best[0], best[1], color);
+        return apply_move_ai(best[0], best[1], color, eval_before, out_row, out_col);
     }
-    return ai_random_move(color, out_row, out_col);
+    int ok = ai_random_move(color, out_row, out_col);
+    if (ok)
+    {
+        int r = (color == BLACK) ? last_row_black : last_row_white;
+        int c = (color == BLACK) ? last_col_black : last_col_white;
+        update_ai_state_after_move(color, r, c, eval_before);
+    }
+    return ok;
 }
 
 void pve()
@@ -736,6 +848,27 @@ int eval_move(int r, int c, int color)
     if (!is_legal_move(r, c, color))
         return -INF_SCORE / 2;
 
+    int ai_color = get_ai_color();
+    int local_own = count_neighbors_radius(r, c, color, 3);
+    int local_all = count_neighbors_radius(r, c, BLACK, 3) + count_neighbors_radius(r, c, WHITE, 3);
+    int local_bonus = local_own * 1500 + local_all * 200;
+    if (local_all <= 1)
+        local_bonus -= 4000;
+    int dir_penalty = 0;
+    if (color == ai_color && ai_stag_count[color] >= AI_DIR_STAG_LIMIT)
+    {
+        int dir = direction_from_last_ai(color, r, c);
+        if (dir >= 0 && dir == ai_last_dir[color])
+            dir_penalty = 6000 + ai_stag_count[color] * 1000;
+    }
+    int diversity = 0;
+    if (color == ai_color && ai_stalemate_mode[color])
+    {
+        diversity = (rand() % 4001) - 2000;
+        if (local_all >= 4 && local_own >= 2)
+            diversity += 2000;
+    }
+
     board[r][c] = color;
     // 直接成五
     if (five_check(r, c, color))
@@ -773,6 +906,9 @@ int eval_move(int r, int c, int color)
     }
 
     long long total = (long long)attack + ((long long)defense * 4) / 5;
+    total += local_bonus;
+    total += diversity;
+    total -= dir_penalty;
     if (total >= INF_SCORE)
         total = INF_SCORE - 1;
     return (int)total;
