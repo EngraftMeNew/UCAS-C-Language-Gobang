@@ -273,6 +273,7 @@ static void add_unique_move(Move *list, int *count, int r, int c)
 // 防守方落子
 static int gen_defense_moves(int atk_color, int def_color, int last_r, int last_c, Move moves[], int max_moves)
 {
+    (void)def_color;
     int win_pts[SIZE * SIZE][2]; // 至多这么多赢法
     int win_cnt = 0;
     int atk_cand[SIZE * SIZE][2]; // 进攻方候选点
@@ -315,6 +316,10 @@ static int gen_defense_moves(int atk_color, int def_color, int last_r, int last_
         const char *p = pattern_live_three;
         const char *seg = p;
         int line_len = (int)strlen(line);
+        char norm[LINE_LEN + 1];
+        for (int i = 0; i < line_len; i++)
+            norm[i] = (line[i] == '3') ? '2' : line[i];
+        norm[line_len] = '\0';
         while (seg && *seg && count < max_moves)
         {
             const char *next = strchr(seg, '|');
@@ -327,7 +332,7 @@ static int gen_defense_moves(int atk_color, int def_color, int last_r, int last_
                 int ok = 1;
                 for (int k = 0; k < seg_len; k++)
                 {
-                    if (line[s + k] != seg[k])
+                    if (norm[s + k] != seg[k])
                     {
                         ok = 0;
                         break;
@@ -355,31 +360,7 @@ static int gen_defense_moves(int atk_color, int def_color, int last_r, int last_
     }
 
     if (count == 0)
-    {
-        int local_count = 0;
-        const int radius = 3;
-        for (int dr = -radius; dr <= radius; dr++)
-        {
-            for (int dc = -radius; dc <= radius; dc++)
-            {
-                int rr = last_r + dr;
-                int cc = last_c + dc;
-                if (!is_in_board(rr, cc))
-                    continue;
-                if (board[rr][cc] != EMPTY)
-                    continue;
-                if (rr != last_r && cc != last_c && (rr - last_r) != (cc - last_c) && (rr - last_r) != -(cc - last_c))
-                    continue; // 只考虑横竖斜方向
-                if (!is_legal_move(rr, cc, def_color))
-                    continue;
-                if (local_count < max_moves)
-                    add_unique_move(moves, &local_count, rr, cc);
-            }
-        }
-        if (local_count == 0)
-            return -1;
-        return local_count;
-    }
+        return -1;
 
     return count;
 }
