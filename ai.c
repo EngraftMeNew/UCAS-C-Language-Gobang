@@ -34,6 +34,10 @@ static int ai_last_eval[3] = {0, 0, 0};
 static int ai_eval_hist[3][AI_STALEMATE_WINDOW];
 static int ai_eval_hist_count[3] = {0, 0, 0};
 static int ai_stalemate_mode[3] = {0, 0, 0};
+// History table for move ordering (color, r, c).
+static int history_score[3][SIZE][SIZE];
+// Avoid duplicate root kill-search (ai_move already checked).
+static int root_kill_checked = 0;
 
 // 检测某点周围radius范围内是否有棋子
 static int has_neighbor(int row, int col, int radius)
@@ -301,7 +305,10 @@ int ai_move(int color, int *out_row, int *out_col)
     {
         return apply_move_ai(block[0], block[1], color, eval_before, out_row, out_col);
     }
+    // search_kill already checked at root, so skip duplicate inside minimax
+    root_kill_checked = 1;
     int score = minimax(color, AI_SEARCH_DEPTH, -INF_SCORE, INF_SCORE, best);
+    root_kill_checked = 0;
     if (score > -INF_SCORE / 2 && is_legal_move(best[0], best[1], color))
     {
         return apply_move_ai(best[0], best[1], color, eval_before, out_row, out_col);
@@ -802,21 +809,6 @@ int search_kill(int color, int depth, int *best_move)
 
 // TODO:
 // 这里的复杂度太高了，需要优化
-static int exists_five_on_board(int color)
-{
-    for (int r = 0; r < SIZE; r++)
-    {
-        for (int c = 0; c < SIZE; c++)
-        {
-            if (board[r][c] != color)
-                continue;
-            if (five_check(r, c, color))
-                return 1;
-        }
-    }
-    return 0;
-}
-
 // 限制评分在合理范围内
 static int clamp_score(long long v)
 {
@@ -923,10 +915,20 @@ int evaluate_board(int color)
     // 不过我觉得这里没有必要，有五连会直接判赢了
     // 如果放在minimax里，倒是也可以
     // TODO：修改
-    if (exists_five_on_board(color))
-        return INF_SCORE;
-    if (exists_five_on_board(opp))
-        return -INF_SCORE;
+    // Fast terminal check: only last move can create a new five.
+    int last_r = -1, last_c = -1;
+    if (last_color == BLACK)
+    {
+        last_r = last_row_black;
+        last_c = last_col_black;
+    }
+    else if (last_color == WHITE)
+    {
+        last_r = last_row_white;
+        last_c = last_col_white;
+    }
+    if (last_r >= 0 && last_c >= 0 && five_check(last_r, last_c, last_color))
+        return (last_color == color) ? INF_SCORE : -INF_SCORE;
 
     // 对方立即成五，那么我需要把它堵住
     int my_wins[2][2];
@@ -984,11 +986,33 @@ typedef struct
     int score;
 } ScoredMove;
 
-static int scored_move_cmp_desc(const void *a, const void *b)
+// Keep only top K moves with insertion ordering to avoid full sort cost.
+static int select_top_moves(const ScoredMove *in, int n, ScoredMove *out, int k)
 {
-    const ScoredMove *ma = (const ScoredMove *)a;
-    const ScoredMove *mb = (const ScoredMove *)b;
-    return mb->score - ma->score;
+    int m = 0;
+    for (int i = 0; i < n; i++)
+    {
+        int s = in[i].score;
+        if (m == k && s <= out[m - 1].score)
+            continue;
+        int pos = m;
+        while (pos > 0 && out[pos - 1].score < s)
+            pos--;
+        if (m < k)
+        {
+            for (int j = m; j > pos; j--)
+                out[j] = out[j - 1];
+            out[pos] = in[i];
+            m++;
+        }
+        else
+        {
+            for (int j = k - 1; j > pos; j--)
+                out[j] = out[j - 1];
+            out[pos] = in[i];
+        }
+    }
+    return m;
 }
 
 // Minimax
@@ -1015,7 +1039,8 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
     }
 
     // 根节点时尝试算杀
-    if (depth == root_depth && color == root_color)
+    // Skip duplicate kill-search if already checked in ai_move.
+    if (depth == root_depth && color == root_color && !root_kill_checked)
     {
         int kill_move[2];
         if (search_kill(color, AI_KILL_DEPTH, kill_move))
@@ -1044,6 +1069,9 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
         int s = eval_move(r, c, color);
         if (s <= -INF_SCORE / 2)
             continue;
+        s += history_score[color][r][c];
+        if (pv_r >= 0 && pv_c >= 0 && r == pv_r && c == pv_c)
+            s += INF_SCORE / 8;
         scored[scnt].r = r;
         scored[scnt].c = c;
         scored[scnt].score = s;
@@ -1052,31 +1080,20 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
     if (scnt == 0)
         return evaluate_board(root_color);
 
-    if (pv_r >= 0 && pv_c >= 0)
-    {
-        for (int i = 0; i < scnt; i++)
-        {
-            if (scored[i].r == pv_r && scored[i].c == pv_c)
-            {
-                scored[i].score += INF_SCORE / 8;
-                break;
-            }
-        }
-    }
 
-    qsort(scored, scnt, sizeof(ScoredMove), scored_move_cmp_desc);
 
     // 限制分支数目，避免爆炸
     const int MAX_BRANCH = 16;
-    int limit = scnt < MAX_BRANCH ? scnt : MAX_BRANCH;
+    ScoredMove top_moves[MAX_BRANCH];
+    int limit = select_top_moves(scored, scnt, top_moves, MAX_BRANCH);
 
     int maximizing = (color == root_color);
     int best = maximizing ? -INF_SCORE : INF_SCORE;
 
     for (int i = 0; i < limit; i++)
     {
-        int r = scored[i].r;
-        int c = scored[i].c;
+        int r = top_moves[i].r;
+        int c = top_moves[i].c;
 
         int prev_turn = turn;
         int prev_last_row_black = last_row_black;
@@ -1148,8 +1165,20 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
                 beta = best;
         }
 
-        if (alpha >= beta)
+        // If we already have a decisive score, stop exploring this layer.
+        if ((maximizing && best >= INF_SCORE - depth) ||
+            (!maximizing && best <= -INF_SCORE + depth))
+        {
+            history_score[color][r][c] += depth * depth;
             break;
+        }
+
+        if (alpha >= beta)
+        {
+            // History heuristic: reward moves that cause cutoffs.
+            history_score[color][r][c] += depth * depth;
+            break;
+        }
     }
 
     return best;
