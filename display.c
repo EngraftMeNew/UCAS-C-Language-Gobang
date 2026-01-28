@@ -58,11 +58,16 @@ void DisplayBoard(void)
     // === 打印每行：行号 + 棋盘行 ===
     for (int r = 0; r < SIZE; r++)
     {
-        printf("%2d ", 15 - r); // 行号
-        puts(Display_Board[r]); // 原来的棋盘行字符串
+        printf("%2d ", 15 - r);
+        for (int c = 0; c < SIZE; c++)
+        {
+            fwrite(&Display_Board[r][c * CHARSIZE], 1, CHARSIZE, stdout);
+            putchar(' ');
+        }
+        putchar('\n');
     }
     printf("   ");
     for (int c = 0; c < SIZE; c++)
-        printf("%c", 'a' + c);
+        printf("%c ", 'a' + c);
     putchar('\n');
 }
