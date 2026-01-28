@@ -9,7 +9,6 @@
 
 static const int INF_SCORE = 1000000000;
 
-
 // 参数调优。
 
 enum
@@ -51,11 +50,20 @@ static const int FORK_DOUBLE_THREE_BONUS = 180000; // 三三
 static const int FORK_STRONG_THRESHOLD = 200000;   // 强fork阈值：超过它就当成强攻点，优先级提高。
 static const int FORK_BLOCK_THRESHOLD = 160000;    // 必须防的fork：对手若能走出超过这个阈值的 fork，要优先去堵。
 
+typedef struct ForkInfo ForkInfo;
 static int pick_forced_block(int color, int out_move[2]);
 static int threat_level_at(int r, int c, int color, PatternStat *out_stat);
 static int find_immediate_win(int color, int pos[2]);
 static int has_urgent_threat(int last_r, int last_c);
 static int collect_fork_candidates(int color, int radius, Move out[], int max_out);
+static int count_neighbors_radius(int row, int col, int color, int radius);
+static int pos_value(int row, int col);
+static int compute_dynamic_radius(int color, int last_r, int last_c);
+static void add_unique_point(int list[][2], int *count, int r, int c, int max_count);
+static int collect_forced_points(int color, int radius, int out[][2], int max_out);
+static int collect_normal_points(int color, int radius, const int forced_pts[][2], int forced_cnt,
+                                 int out[][2], int max_out);
+static int fork_strength_after_move(int r, int c, int color, const PatternStat *ps, ForkInfo *info);
 
 // 最近三步
 static int ai_last_row[3] = {-1, -1, -1};
@@ -158,6 +166,107 @@ static int compute_search_depth(int last_r, int last_c)
     if (move_count < 12)
         return 3;
     return AI_SEARCH_DEPTH;
+}
+
+// 进攻分
+static int score_attack_only(int r, int c, int color)
+{
+    if (!is_in_board(r, c))
+        return -INF_SCORE;
+    if (board[r][c] != EMPTY)
+        return -INF_SCORE;
+    if (!is_legal_move(r, c, color))
+        return -INF_SCORE;
+
+    int opp = opposite_color(color);
+    int score = 0;
+
+    board[r][c] = color;
+    if (five_check(r, c, color))
+    {
+        board[r][c] = EMPTY;
+        return INF_SCORE;
+    }
+    PatternStat ps;
+    memset(&ps, 0, sizeof(PatternStat));
+    analyze_point_shapes(r, c, color, &ps);
+    score += score_patterns(&ps);
+    score += fork_strength_after_move(r, c, color, &ps, NULL);
+    board[r][c] = EMPTY;
+
+    int local_own = count_neighbors_radius(r, c, color, 2);
+    int local_opp = count_neighbors_radius(r, c, opp, 2);
+    int local_all = local_own + local_opp;
+    score += local_own * LOCAL_OWN_WEIGHT + local_all * LOCAL_ALL_WEIGHT;
+    score += pos_value(r, c);
+    if (local_all == 0)
+        score -= LOCAL_ISOLATED_PENALTY;
+
+    return score;
+}
+
+// 进攻策略，但是不能让对方反攻
+static int pick_aggressive_move(int color, int out_move[2])
+{
+    int last_r = -1, last_c = -1;
+    get_last_move(&last_r, &last_c, NULL);
+    int radius = compute_dynamic_radius(color, last_r, last_c);
+    int forced_pts[SIZE * SIZE][2];
+    int forced_cnt = collect_forced_points(color, radius, forced_pts, SIZE * SIZE);
+    int normal_pts[SIZE * SIZE][2];
+    int normal_cnt = collect_normal_points(color, radius, forced_pts, forced_cnt, normal_pts, MAX_NORMAL_MOVES);
+
+    int all_pts[SIZE * SIZE][2];
+    int total = 0;
+    for (int i = 0; i < forced_cnt; i++)
+        add_unique_point(all_pts, &total, forced_pts[i][0], forced_pts[i][1], SIZE * SIZE);
+    for (int i = 0; i < normal_cnt; i++)
+        add_unique_point(all_pts, &total, normal_pts[i][0], normal_pts[i][1], SIZE * SIZE);
+
+    if (total == 0)
+        return 0;
+
+    int best_r = -1, best_c = -1;
+    int best_score = -INF_SCORE;
+    int opp = opposite_color(color);
+    for (int i = 0; i < total; i++)
+    {
+        int r = all_pts[i][0];
+        int c = all_pts[i][1];
+        int s = score_attack_only(r, c, color);
+        if (s <= -INF_SCORE / 2)
+            continue;
+
+        board[r][c] = color;
+        int bad = 0;
+        if (collect_immediate_wins_local(opp, r, c, 4, NULL, 1) > 0)
+            bad = 1;
+        if (!bad && collect_immediate_live_four(opp, NULL, 1) > 0)
+            bad = 1;
+        if (!bad && collect_immediate_rush_four(opp, NULL, 1) > 0)
+            bad = 1;
+        board[r][c] = EMPTY;
+        if (bad)
+            continue;
+
+        if (s > best_score)
+        {
+            best_score = s;
+            best_r = r;
+            best_c = c;
+        }
+    }
+
+    if (best_r >= 0)
+    {
+        if (out_move)
+        {
+            out_move[0] = best_r;
+            out_move[1] = best_c;
+        }
+        return 1;
+    }
+    return 0;
 }
 
 static int get_ai_color(void)
@@ -475,10 +584,21 @@ int ai_move(int color, int *out_row, int *out_col)
         return apply_move_ai(opp_live4[0][0], opp_live4[0][1], color, eval_before, out_row, out_col);
     }
     int opp_rush4[2][2];
-    int opp_rush4_cnt = collect_immediate_four(opp, opp_rush4, 2);
+    int opp_rush4_cnt = collect_immediate_rush_four(opp, opp_rush4, 2);
     if (opp_rush4_cnt > 0)
     {
         return apply_move_ai(opp_rush4[0][0], opp_rush4[0][1], color, eval_before, out_row, out_col);
+    }
+
+    int aggressive_move[2];
+    int want_attack = 0;
+    if (color == BLACK)
+        want_attack = 1;
+    else if (color == WHITE && eval_before >= -12000)
+        want_attack = 1;
+    if (want_attack && pick_aggressive_move(color, aggressive_move))
+    {
+        return apply_move_ai(aggressive_move[0], aggressive_move[1], color, eval_before, out_row, out_col);
     }
 
     // 搜杀
@@ -678,7 +798,7 @@ typedef struct
     int score;
 } ScoredMove; // 带分数的落子候选
 
-typedef struct
+struct ForkInfo
 {
     int win_count;
     int live_four;
@@ -686,7 +806,7 @@ typedef struct
     int live_three;
     int jump_three;
     int three_count;
-} ForkInfo; // 用来描述某个点能造成多少强威胁
+}; // 用来描述某个点能造成多少强威胁
 
 typedef struct
 {
@@ -1571,7 +1691,7 @@ static int pick_forced_block(int color, int out_move[2])
         }
         return 1;
     }
-    int rush4_cnt = collect_immediate_four(opp, wins, 2);
+    int rush4_cnt = collect_immediate_rush_four(opp, wins, 2);
     if (rush4_cnt > 0)
     {
         int best_idx = 0;

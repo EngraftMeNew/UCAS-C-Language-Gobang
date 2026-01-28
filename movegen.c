@@ -127,7 +127,7 @@ int collect_immediate_live_four(int color, int out[][2], int limit)
     return count;
 }
 
-int collect_immediate_four(int color, int out[][2], int limit)
+int collect_immediate_rush_four(int color, int out[][2], int limit)
 {
     const int radius = 2;
     int max_out = (limit > 0) ? limit : (SIZE * SIZE);
