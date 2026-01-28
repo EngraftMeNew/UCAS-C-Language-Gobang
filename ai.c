@@ -39,8 +39,8 @@ static const int MAX_BRANCH = 16;
 static const int MAX_NORMAL_MOVES = 60;
 
 // AI搜索
-static const int MAX_FORK_CANDS = 10;              // 收集的分叉候选点最大数量
-static const int BLOCK_THREAT_MIN = 20000;         // 威胁分阈值
+static const int MAX_FORK_CANDS = 10; // 收集的分叉候选点最大数量
+// static const int BLOCK_THREAT_MIN = 20000;         // 威胁分阈值
 static const int FORK_WIN_BONUS = 300000;          // 明显能赢
 static const int FORK_DOUBLE_WIN_BONUS = 900000;   // 明显双赢
 static const int FORK_DOUBLE_FOUR_BONUS = 250000;  // 四四
@@ -698,13 +698,6 @@ int ai_move(int color, int *out_row, int *out_col)
     {
         return apply_move_ai(opp_live4[0][0], opp_live4[0][1], color, eval_before, out_row, out_col);
     }
-    int opp_rush4[2][2];
-    int opp_rush4_cnt = collect_immediate_rush_four(opp, opp_rush4, 2);
-    if (opp_rush4_cnt > 0)
-    {
-        return apply_move_ai(opp_rush4[0][0], opp_rush4[0][1], color, eval_before, out_row, out_col);
-    }
-
     // 我方强制威胁（先逼杀）
     int forcing_move[2];
     if (pick_forcing_attack(color, forcing_move))
@@ -721,8 +714,9 @@ int ai_move(int color, int *out_row, int *out_col)
     // 对方强制威胁（优先防守，带反击）
 
     // 搜杀
-    g_skip_kill = (color == WHITE && move_count < 6);
-    g_kill_depth = compute_kill_depth(last_r, last_c);
+    int urgent = has_urgent_threat(last_r, last_c);
+    g_skip_kill = (!urgent && move_count < 6);
+    g_kill_depth = g_skip_kill ? 0 : compute_kill_depth(last_r, last_c);
     g_kill_node_limit = (move_count < 12) ? 40000 : 120000;
     int best[2];
     int saved_diversity = g_enable_diversity;
@@ -1218,6 +1212,7 @@ int score_move(int r, int c, int color)
     int fork = 0;
     int def_fork = 0;
     int local_all = 0;
+    int def_urgent = 0;
 
     // Attack score
     board[r][c] = color;
@@ -1254,6 +1249,7 @@ int score_move(int r, int c, int color)
     {
         defense = INF_SCORE / 2;
         def_fork = FORK_WIN_BONUS;
+        def_urgent = 1;
     }
     else
     {
@@ -1268,6 +1264,17 @@ int score_move(int r, int c, int color)
         {
             defense = INF_SCORE / 2;
             def_fork = FORK_DOUBLE_WIN_BONUS;
+            def_urgent = 1;
+        }
+        else
+        {
+            int def_three = ps2.live_three + ps2.jump_three;
+            if (ps2.live_four > 0 || ps2.rush_four > 0 ||
+                def_fork >= FORK_BLOCK_THRESHOLD || def_three >= 2 ||
+                (ps2.rush_four > 0 && def_three > 0))
+            {
+                def_urgent = 1;
+            }
         }
     }
     board[r][c] = EMPTY;
@@ -1307,7 +1314,7 @@ int score_move(int r, int c, int color)
         w_attack = 10;
         w_def = 10;
     }
-    if (defense >= BLOCK_THREAT_MIN || def_fork >= FORK_BLOCK_THRESHOLD)
+    if (def_urgent)
     {
         if (w_def < w_attack)
             w_def = w_attack;
@@ -1328,7 +1335,7 @@ int score_move(int r, int c, int color)
     }
     int strong_move = (fork >= FORK_STRONG_THRESHOLD ||
                        def_fork >= FORK_BLOCK_THRESHOLD ||
-                       defense >= BLOCK_THREAT_MIN ||
+                       def_urgent ||
                        attack >= INF_SCORE / 2);
     if (strong_move)
         penalty = 0;
