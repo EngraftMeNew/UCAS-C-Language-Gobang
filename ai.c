@@ -474,6 +474,12 @@ int ai_move(int color, int *out_row, int *out_col)
     {
         return apply_move_ai(opp_live4[0][0], opp_live4[0][1], color, eval_before, out_row, out_col);
     }
+    int opp_rush4[2][2];
+    int opp_rush4_cnt = collect_immediate_four(opp, opp_rush4, 2);
+    if (opp_rush4_cnt > 0)
+    {
+        return apply_move_ai(opp_rush4[0][0], opp_rush4[0][1], color, eval_before, out_row, out_col);
+    }
 
     // 搜杀
     g_skip_kill = (color == BLACK && move_count < 10);
@@ -1550,6 +1556,27 @@ static int pick_forced_block(int color, int out_move[2])
         int best_idx = 0;
         int best_score = -INF_SCORE;
         for (int i = 0; i < live4_cnt; i++)
+        {
+            int s = score_move(wins[i][0], wins[i][1], color);
+            if (s > best_score)
+            {
+                best_score = s;
+                best_idx = i;
+            }
+        }
+        if (out_move)
+        {
+            out_move[0] = wins[best_idx][0];
+            out_move[1] = wins[best_idx][1];
+        }
+        return 1;
+    }
+    int rush4_cnt = collect_immediate_four(opp, wins, 2);
+    if (rush4_cnt > 0)
+    {
+        int best_idx = 0;
+        int best_score = -INF_SCORE;
+        for (int i = 0; i < rush4_cnt; i++)
         {
             int s = score_move(wins[i][0], wins[i][1], color);
             if (s > best_score)
