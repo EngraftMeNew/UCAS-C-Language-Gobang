@@ -93,6 +93,40 @@ int collect_immediate_wins_local(int color, int base_r, int base_c, int radius, 
     return count;
 }
 
+// 收集活四
+int collect_immediate_live_four(int color, int out[][2], int limit)
+{
+    const int radius = 2;
+    int max_out = (limit > 0) ? limit : (SIZE * SIZE);
+    int count = 0;
+    int cand[SIZE * SIZE][2];
+    int cand_cnt = generate_candidates_radius(color, radius, cand);
+
+    for (int i = 0; i < cand_cnt; i++)
+    {
+        int r = cand[i][0];
+        int c = cand[i][1];
+        if (!is_legal_move(r, c, color))
+            continue;
+        board[r][c] = color;
+        PatternStat stat;
+        memset(&stat, 0, sizeof(PatternStat));
+        analyze_point_shapes(r, c, color, &stat);
+        board[r][c] = EMPTY;
+        if (stat.live_four <= 0)
+            continue;
+        if (out && count < max_out)
+        {
+            out[count][0] = r;
+            out[count][1] = c;
+        }
+        count++;
+        if (count >= max_out)
+            return count;
+    }
+    return count;
+}
+
 int generate_candidates(int color, int out_list[SIZE * SIZE][2])
 {
     return generate_candidates_radius(color, 2, out_list);
