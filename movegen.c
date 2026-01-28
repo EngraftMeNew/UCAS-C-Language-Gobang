@@ -146,7 +146,7 @@ int collect_immediate_rush_four(int color, int out[][2], int limit)
         memset(&stat, 0, sizeof(PatternStat));
         analyze_point_shapes(r, c, color, &stat);
         board[r][c] = EMPTY;
-        if (stat.live_four <= 0)
+        if (stat.rush_four <= 0)
             continue;
         if (out && count < max_out)
         {
