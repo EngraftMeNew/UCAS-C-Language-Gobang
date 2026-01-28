@@ -10,6 +10,10 @@ int human_color;
 
 int turn = BLACK; // 1 for black, 2 for white
 
+#ifdef AI_SELFTEST
+void ai_selftest(void);
+#endif
+
 const char play1Pic[] = "●"; // 黑棋子;
 const char play1CurrentPic[] = "▲";
 
@@ -57,6 +61,10 @@ int main()
 #ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
+#endif
+#ifdef AI_SELFTEST
+    ai_selftest();
+    return 0;
 #endif
     init_pattern_stats();
     initBoard();
@@ -122,6 +130,9 @@ void init_pattern_stats(void)
                 ps[color][r][c].live_four = 0;
                 ps[color][r][c].rush_four = 0;
                 ps[color][r][c].live_three = 0;
+                ps[color][r][c].jump_three = 0;
                 ps[color][r][c].sleep_three = 0;
+                ps[color][r][c].live_two = 0;
+                ps[color][r][c].sleep_two = 0;
             }
 }

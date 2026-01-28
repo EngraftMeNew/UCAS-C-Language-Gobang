@@ -1,6 +1,6 @@
 CC = gcc
 
-CFLAGS = -g -Wall -Wextra -O4 -fexec-charset=UTF-8 -finput-charset=UTF-8
+CFLAGS = -g -Wall -Wextra -O2 -fexec-charset=UTF-8 -finput-charset=UTF-8
 
 BUILD_DIR = build
 SRCS = $(wildcard *.c)
@@ -33,3 +33,7 @@ run:
 
 
 rerun: all run
+
+selftest: CFLAGS += -DAI_SELFTEST
+selftest: clean $(TARGET)
+	@.\$(TARGET)
