@@ -22,6 +22,12 @@ extern const char *pattern_sleep_three;
 extern const char *pattern_live_two;
 extern const char *pattern_sleep_two;
 
+extern int g_kill_profile_active;
+extern long long g_kill_line_ns;
+extern long long g_kill_line_calls;
+extern long long g_kill_match_ns;
+extern long long g_kill_match_calls;
+
 int extract_line_segment(int row, int col, int dx, int dy, int color, char line[LINE_LEN + 1], int *center_idx);
 int match_pattern(const char *line, int center_idx, const char *pattern);
 void analyze_line_shapes(int row, int col, int color, int dx, int dy, PatternStat *out);

@@ -319,6 +319,8 @@ int generate_forced_defenses(int atk_color, int def_color, int last_r, int last_
         char line[LINE_LEN + 1];
         int center = 0;
         extract_line_segment(last_r, last_c, dirs[dir][0], dirs[dir][1], atk_color, line, &center);
+        collect_pattern_blocks(line, center, pattern_rush_four, last_r, last_c, dirs[dir][0], dirs[dir][1],
+                               def_color, moves, &count, max_moves);
         collect_pattern_blocks(line, center, pattern_live_three, last_r, last_c, dirs[dir][0], dirs[dir][1],
                                def_color, moves, &count, max_moves);
         collect_pattern_blocks(line, center, pattern_jump_three, last_r, last_c, dirs[dir][0], dirs[dir][1],

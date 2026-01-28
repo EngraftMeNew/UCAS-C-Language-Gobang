@@ -1,6 +1,7 @@
 #include "head.h"
 #include <assert.h>
 #include <string.h>
+#include <time.h>
 
 const char *pattern_live_four = "011110";
 const char *pattern_rush_four = "011112|211110|10111|11011|11101";
@@ -10,8 +11,24 @@ const char *pattern_sleep_three = "0011120|0211100|2011100|0011200|0021100|01011
 const char *pattern_live_two = "001100|001010|010100";
 const char *pattern_sleep_two = "001120|021100|201100|001102|010120|021010|010210|010102";
 
+int g_kill_profile_active = 0;
+long long g_kill_line_ns = 0;
+long long g_kill_line_calls = 0;
+long long g_kill_match_ns = 0;
+long long g_kill_match_calls = 0;
+
+static inline long long now_ns_local(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
 int extract_line_segment(int row, int col, int dx, int dy, int color, char line[LINE_LEN + 1], int *center_idx)
 {
+    long long t0 = 0;
+    if (g_kill_profile_active)
+        t0 = now_ns_local();
     int idx = 0;
     int max_k = LINE_LEN / 2;
     for (int k = -max_k; k <= max_k; k++)
@@ -39,6 +56,11 @@ int extract_line_segment(int row, int col, int dx, int dy, int color, char line[
     }
     line[idx] = '\0';
     *center_idx = max_k;
+    if (g_kill_profile_active)
+    {
+        g_kill_line_ns += now_ns_local() - t0;
+        g_kill_line_calls++;
+    }
     return idx;
 }
 
@@ -47,6 +69,9 @@ int match_pattern(const char *line, int center_idx, const char *pattern)
     if (!line || !pattern)
         return 0;
 
+    long long t0 = 0;
+    if (g_kill_profile_active)
+        t0 = now_ns_local();
     char norm[LINE_LEN + 1];
     int n = (int)strlen(line);
     for (int i = 0; i < n; i++)
@@ -107,6 +132,11 @@ int match_pattern(const char *line, int center_idx, const char *pattern)
             }
         }
         p = (*q == '|') ? (q + 1) : q;
+    }
+    if (g_kill_profile_active)
+    {
+        g_kill_match_ns += now_ns_local() - t0;
+        g_kill_match_calls++;
     }
     return cnt;
 }
