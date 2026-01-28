@@ -140,16 +140,16 @@ static int compute_kill_depth(int last_r, int last_c)
     if (!has_urgent_threat(last_r, last_c))
     {
         if (move_count < 6)
-            return 0;
+            return 6;
         if (move_count < 12)
-            return 3;
+            return 6;
         if (move_count < 20)
-            return 4;
+            return 6;
     }
     if (move_count < 12)
-        return 4;
-    if (move_count < 20)
         return 6;
+    if (move_count < 20)
+        return 8;
     return AI_KILL_DEPTH;
 }
 
@@ -166,6 +166,70 @@ static int compute_search_depth(int last_r, int last_c)
     if (move_count < 12)
         return 3;
     return AI_SEARCH_DEPTH;
+}
+
+// 强制进攻手
+static int pick_forcing_attack(int color, int out_move[2])
+{
+    int last_r = -1, last_c = -1;
+    get_last_move(&last_r, &last_c, NULL);
+    int radius = compute_dynamic_radius(color, last_r, last_c);
+    int forced_pts[SIZE * SIZE][2];
+    int forced_cnt = collect_forced_points(color, radius, forced_pts, SIZE * SIZE);
+    int normal_pts[SIZE * SIZE][2];
+    int normal_cnt = collect_normal_points(color, radius, forced_pts, forced_cnt, normal_pts, MAX_NORMAL_MOVES);
+
+    int all_pts[SIZE * SIZE][2];
+    int total = 0;
+    for (int i = 0; i < forced_cnt; i++)
+        add_unique_point(all_pts, &total, forced_pts[i][0], forced_pts[i][1], SIZE * SIZE);
+    for (int i = 0; i < normal_cnt; i++)
+        add_unique_point(all_pts, &total, normal_pts[i][0], normal_pts[i][1], SIZE * SIZE);
+
+    int best_r = -1, best_c = -1;
+    int best_score = -INF_SCORE;
+    int opp = opposite_color(color);
+    for (int i = 0; i < total; i++)
+    {
+        int r = all_pts[i][0];
+        int c = all_pts[i][1];
+        if (!is_legal_move(r, c, color))
+            continue;
+        board[r][c] = color;
+        PatternStat ps;
+        memset(&ps, 0, sizeof(PatternStat));
+        analyze_point_shapes(r, c, color, &ps);
+        int fork = fork_strength_after_move(r, c, color, &ps, NULL);
+        int strong = (ps.live_four > 0) || (ps.rush_four > 0) || (fork >= FORK_STRONG_THRESHOLD);
+        board[r][c] = EMPTY;
+        if (!strong)
+            continue;
+
+        board[r][c] = color;
+        int bad = (collect_immediate_wins_local(opp, r, c, 4, NULL, 1) > 0);
+        board[r][c] = EMPTY;
+        if (bad)
+            continue;
+
+        int s = score_move(r, c, color);
+        if (s > best_score)
+        {
+            best_score = s;
+            best_r = r;
+            best_c = c;
+        }
+    }
+
+    if (best_r >= 0)
+    {
+        if (out_move)
+        {
+            out_move[0] = best_r;
+            out_move[1] = best_c;
+        }
+        return 1;
+    }
+    return 0;
 }
 
 // 进攻分
@@ -590,19 +654,24 @@ int ai_move(int color, int *out_row, int *out_col)
         return apply_move_ai(opp_rush4[0][0], opp_rush4[0][1], color, eval_before, out_row, out_col);
     }
 
-    int aggressive_move[2];
-    int want_attack = 0;
-    if (color == BLACK)
-        want_attack = 1;
-    else if (color == WHITE && eval_before >= -12000)
-        want_attack = 1;
-    if (want_attack && pick_aggressive_move(color, aggressive_move))
+    // 我方强制威胁（先逼杀）
+    int forcing_move[2];
+    if (pick_forcing_attack(color, forcing_move))
     {
-        return apply_move_ai(aggressive_move[0], aggressive_move[1], color, eval_before, out_row, out_col);
+        return apply_move_ai(forcing_move[0], forcing_move[1], color, eval_before, out_row, out_col);
     }
 
+    // 对方强制威胁（优先防守，带反击）
+    int block[2];
+    if (pick_forced_block(color, block))
+    {
+        return apply_move_ai(block[0], block[1], color, eval_before, out_row, out_col);
+    }
+
+
+
     // 搜杀
-    g_skip_kill = (color == BLACK && move_count < 10);
+    g_skip_kill = (color == WHITE && move_count < 6);
     g_kill_depth = compute_kill_depth(last_r, last_c);
     g_kill_node_limit = (move_count < 12) ? 40000 : 120000;
     int best[2];
@@ -622,12 +691,16 @@ int ai_move(int color, int *out_row, int *out_col)
         }
     }
     g_strict_legal = prev_strict;
-    // 强制堵点
-    int block[2];
-    if (pick_forced_block(color, block))
+
+    int aggressive_move[2];
+    int want_attack = 0;
+    if (color == BLACK)
+        want_attack = 1;
+    else if (color == WHITE && eval_before >= -12000)
+        want_attack = 1;
+    if (want_attack && pick_aggressive_move(color, aggressive_move))
     {
-        g_enable_diversity = saved_diversity;
-        return apply_move_ai(block[0], block[1], color, eval_before, out_row, out_col);
+        return apply_move_ai(aggressive_move[0], aggressive_move[1], color, eval_before, out_row, out_col);
     }
 
     // 在根节点已经检查过杀棋了，所以在minimax里跳过重复检查
