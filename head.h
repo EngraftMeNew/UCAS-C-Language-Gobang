@@ -42,6 +42,7 @@ void record_move(int row, int col, int color);
 int undo_moves(int steps);
 int is_in_board(int row, int col);
 int is_legal_move(int row, int col, int color);
+extern int g_strict_legal;
 int count_continuous(int row, int col, int dx, int dy, int color); // 某一方向上连续棋子
 int five_check(int row, int col, int color);
 int overline(int row, int col, int color);

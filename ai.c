@@ -9,7 +9,7 @@
 
 static const int INF_SCORE = 1000000000;
 
-// Tuning parameters (avoid magic numbers in logic).
+
 // 参数调优。
 
 enum
@@ -77,6 +77,9 @@ static int g_enable_diversity = 0;
 // 累计访问节点数，用于debug
 static long long g_nodes_minimax = 0;
 static long long g_nodes_kill = 0;
+static int g_kill_depth = AI_KILL_DEPTH;
+static long long g_kill_node_limit = 120000;
+static int g_skip_kill = 0;
 
 // Apply a move to the board and update state.
 static int apply_move(int row, int col, int color)
@@ -121,6 +124,40 @@ static int get_last_move(int *row, int *col, int *color)
         return 1;
     }
     return 0;
+}
+
+// 动态调整深度
+static int compute_kill_depth(int last_r, int last_c)
+{
+    if (!has_urgent_threat(last_r, last_c))
+    {
+        if (move_count < 6)
+            return 0;
+        if (move_count < 12)
+            return 3;
+        if (move_count < 20)
+            return 4;
+    }
+    if (move_count < 12)
+        return 4;
+    if (move_count < 20)
+        return 6;
+    return AI_KILL_DEPTH;
+}
+
+// 动态调整深度
+static int compute_search_depth(int last_r, int last_c)
+{
+    if (!has_urgent_threat(last_r, last_c))
+    {
+        if (move_count < 6)
+            return 2;
+        if (move_count < 12)
+            return 3;
+    }
+    if (move_count < 12)
+        return 3;
+    return AI_SEARCH_DEPTH;
 }
 
 static int get_ai_color(void)
@@ -169,6 +206,41 @@ static int count_neighbors_radius(int row, int col, int color, int radius)
         }
     }
     return count;
+}
+
+// Compute center of mass for occupied stones.
+static void compute_board_centroid(int *out_r, int *out_c, int *out_cnt)
+{
+    int sum_r = 0;
+    int sum_c = 0;
+    int cnt = 0;
+    for (int r = 0; r < SIZE; r++)
+    {
+        for (int c = 0; c < SIZE; c++)
+        {
+            if (board[r][c] == EMPTY)
+                continue;
+            sum_r += r;
+            sum_c += c;
+            cnt++;
+        }
+    }
+    if (cnt == 0)
+    {
+        if (out_r)
+            *out_r = SIZE / 2;
+        if (out_c)
+            *out_c = SIZE / 2;
+        if (out_cnt)
+            *out_cnt = 0;
+        return;
+    }
+    if (out_r)
+        *out_r = (sum_r + cnt / 2) / cnt;
+    if (out_c)
+        *out_c = (sum_c + cnt / 2) / cnt;
+    if (out_cnt)
+        *out_cnt = cnt;
 }
 
 // 简单的位置加分：中心优先，边缘较弱
@@ -333,7 +405,7 @@ int ai_move(int color, int *out_row, int *out_col)
 {
     int last_r = -1, last_c = -1;
     get_last_move(&last_r, &last_c, NULL);
-    int eval_before = evaluate_position(color);
+    int eval_before = (move_count < 4) ? 0 : evaluate_position(color);
     int is_ai = (color == get_ai_color());
     if (is_ai && color >= BLACK && color <= WHITE)
         ai_stalemate_mode[color] = compute_stalemate(color);
@@ -391,25 +463,33 @@ int ai_move(int color, int *out_row, int *out_col)
     // 对方马上赢，必须堵
     int opp = opposite_color(color);
     int opp_wins[2][2];
-    int opp_cnt = collect_immediate_wins(opp, opp_wins, 2);
+    int opp_cnt = collect_immediate_wins_local(opp, last_r, last_c, 4, opp_wins, 2);
     if (opp_cnt > 0)
     {
         return apply_move_ai(opp_wins[0][0], opp_wins[0][1], color, eval_before, out_row, out_col);
     }
 
     // 搜杀
+    g_skip_kill = (color == BLACK && move_count < 10);
+    g_kill_depth = compute_kill_depth(last_r, last_c);
+    g_kill_node_limit = (move_count < 12) ? 40000 : 120000;
     int best[2];
     int saved_diversity = g_enable_diversity;
     g_enable_diversity = 0;
+    int prev_strict = g_strict_legal;
+    if (color == BLACK)
+        g_strict_legal = 0;
     // 强制必赢手段
-    if (search_forced_win(color, AI_KILL_DEPTH, best))
+    if (!g_skip_kill && g_kill_depth > 0 && search_forced_win(color, g_kill_depth, best))
     {
         g_enable_diversity = saved_diversity;
+        g_strict_legal = prev_strict;
         if (is_legal_move(best[0], best[1], color))
         {
             return apply_move_ai(best[0], best[1], color, eval_before, out_row, out_col);
         }
     }
+    g_strict_legal = prev_strict;
     // 强制堵点
     int block[2];
     if (pick_forced_block(color, block))
@@ -420,7 +500,11 @@ int ai_move(int color, int *out_row, int *out_col)
 
     // 在根节点已经检查过杀棋了，所以在minimax里跳过重复检查
     root_kill_checked = 1;
-    int score = minimax(color, AI_SEARCH_DEPTH, -INF_SCORE, INF_SCORE, best); // 落子放到best里
+    int search_depth = compute_search_depth(last_r, last_c);
+    if (color == BLACK)
+        g_strict_legal = 0;
+    int score = minimax(color, search_depth, -INF_SCORE, INF_SCORE, best);
+    g_strict_legal = prev_strict;
     root_kill_checked = 0;
     g_enable_diversity = saved_diversity;
     if (score > -INF_SCORE / 2 && is_legal_move(best[0], best[1], color))
@@ -750,12 +834,30 @@ static int collect_normal_points(int color, int radius, const int forced_pts[][2
     int count = 0;
     int cand[SIZE * SIZE][2];
     int cand_cnt = generate_candidates_radius(color, radius, cand);
+    int center_r = SIZE / 2, center_c = SIZE / 2, stone_cnt = 0;
+    compute_board_centroid(&center_r, &center_c, &stone_cnt);
+    const int FAR_DIST = 5;
+    const int FAR_NEI_MIN = 2;
     for (int i = 0; i < cand_cnt; i++)
     {
         int r = cand[i][0];
         int c = cand[i][1];
         if (point_in_list(forced_pts, forced_cnt, r, c))
             continue;
+        if (stone_cnt > 0)
+        {
+            int dist = abs(r - center_r);
+            if (abs(c - center_c) > dist)
+                dist = abs(c - center_c);
+            int local_all = count_neighbors_radius(r, c, BLACK, 2) + count_neighbors_radius(r, c, WHITE, 2);
+            if (dist > FAR_DIST && local_all < FAR_NEI_MIN)
+            {
+                PatternStat stat;
+                int threat = threat_level_at(r, c, color, &stat);
+                if (threat <= 0)
+                    continue;
+            }
+        }
         add_unique_point(out, &count, r, c, max_out);
     }
 
@@ -984,6 +1086,8 @@ static int collect_fork_candidates(int color, int radius, Move out[], int max_ou
 int search_forced_win(int color, int depth, int *best_move)
 {
     g_nodes_kill++;
+    if (g_nodes_kill > g_kill_node_limit)
+        return 0;
     int opp_color = opposite_color(color);
     if (depth <= 0)
         return 0;
@@ -1211,10 +1315,10 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
         pv_c = -1;
     }
 
-    if (depth == root_depth && color == root_color && !root_kill_checked)
+    if (depth == root_depth && color == root_color && !root_kill_checked && !g_skip_kill)
     {
         int kill_move[2];
-        if (search_forced_win(color, AI_KILL_DEPTH, kill_move))
+        if (g_kill_depth > 0 && search_forced_win(color, g_kill_depth, kill_move))
         {
             if (best_move)
             {
@@ -1266,8 +1370,9 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
     }
     if (scnt > 0)
     {
+        int branch_cap = (move_count < 10) ? 10 : MAX_BRANCH;
         ScoredMove normal_top[MAX_BRANCH];
-        int nlimit = select_top_moves(scored, scnt, normal_top, MAX_BRANCH);
+        int nlimit = select_top_moves(scored, scnt, normal_top, branch_cap);
         for (int i = 0; i < nlimit; i++)
             top_moves[limit++] = normal_top[i];
     }

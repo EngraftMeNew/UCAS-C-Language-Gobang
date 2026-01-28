@@ -11,6 +11,8 @@ int is_in_board(int row, int col)
     return (row >= 0 && row < BOARD_SIZE && col >= 0 && col < BOARD_SIZE);
 }
 
+int g_strict_legal = 1;
+
 // 判断某个落子是否合法
 // 黑棋有五连解禁
 int is_legal_move(int row, int col, int color)
@@ -20,6 +22,8 @@ int is_legal_move(int row, int col, int color)
         return 0;
     if (board[row][col] != 0)
         return 0;
+    if (color == BLACK && !g_strict_legal)
+        return 1;
     // 黑棋的禁手判断
     if (color == BLACK)
     {
