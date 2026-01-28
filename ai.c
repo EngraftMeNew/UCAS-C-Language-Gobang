@@ -6,6 +6,7 @@
 #include <time.h>
 #include <string.h>
 #include <math.h>
+#include <stdint.h>
 
 static inline long long now_ns(void)
 {
@@ -70,6 +71,21 @@ static const int HINT_BLOCK_BONUS = 20000;
 static const int HINT_OPENING_BONUS = 80000;
 static const int KILL_TIME_BUDGET_MS = 600;
 static const long long KILL_NODE_BUDGET = 50000;
+static const int MAX_THINK_MS = 30000;
+static const int TIME_CHECK_INTERVAL = 2048;
+// Use macros for compile-time array sizes.
+#define MAX_PLY 32
+static const int KILLER_BONUS = 40000;
+static const int TT_MOVE_BONUS = 60000;
+
+enum
+{
+    TT_EXACT = 1,
+    TT_LOWER = 2,
+    TT_UPPER = 3
+};
+#define TT_SIZE (1 << 18)
+#define TT_MASK (TT_SIZE - 1)
 
 typedef struct ForkInfo ForkInfo;
 static int pick_forced_block(int color, int out_move[2]);
@@ -103,12 +119,36 @@ static int ai_stalemate_mode[3] = {0, 0, 0};
 static int history_score[3][SIZE][SIZE];
 static int root_kill_checked = 0;
 
+typedef struct
+{
+    uint64_t key;
+    int value;
+    int depth;
+    unsigned char flag;
+    signed char best_r;
+    signed char best_c;
+} TTEntry;
+
+static TTEntry tt_table[TT_SIZE];
+
+static uint64_t zobrist[SIZE][SIZE][3];
+static uint64_t g_zobrist_key = 0;
+static int g_zobrist_inited = 0;
+static uint64_t g_zobrist_seed = 0;
+
+static int killer_moves[MAX_PLY][2][2];
+
 // Hint points for root move ordering.
 static int g_hint_pts[SIZE * SIZE][2];
 static int g_hint_cnt = 0;
 static int g_hint_bonus[SIZE][SIZE];
 static int g_last_threat_signal = 0;
 static long long g_last_kill_limit = 0;
+static long long g_time_deadline_ns = 0;
+static int g_timeup = 0;
+static int g_last_completed_depth = 0;
+static int g_last_timeup = 0;
+static long long g_last_minimax_ns = 0;
 
 // 这里开启多样性策略以避免僵局
 static int g_enable_diversity = 0;
@@ -144,6 +184,32 @@ static inline void kill_undo(int r, int c)
     board[r][c] = EMPTY;
     g_kill_undo_ns += now_ns() - t0;
     g_kill_undo_calls++;
+}
+
+static inline void minimax_apply(int r, int c, int color)
+{
+    board[r][c] = color;
+    g_zobrist_key ^= zobrist[r][c][color];
+}
+
+static inline void minimax_undo(int r, int c, int color)
+{
+    board[r][c] = EMPTY;
+    g_zobrist_key ^= zobrist[r][c][color];
+}
+
+static inline int killer_bonus_at(int depth, int r, int c)
+{
+    int d = depth;
+    if (d < 0)
+        return 0;
+    if (d >= MAX_PLY)
+        d = MAX_PLY - 1;
+    if (killer_moves[d][0][0] == r && killer_moves[d][0][1] == c)
+        return KILLER_BONUS;
+    if (killer_moves[d][1][0] == r && killer_moves[d][1][1] == c)
+        return KILLER_BONUS / 2;
+    return 0;
 }
 
 // Apply a move to the board and update state.
@@ -252,7 +318,7 @@ static int pick_forcing_attack(int color, int out_move[2])
         int c = all_pts[i][1];
         if (!is_legal_move(r, c, color))
             continue;
-        board[r][c] = color;
+        minimax_apply(r, c, color);
         PatternStat ps;
         memset(&ps, 0, sizeof(PatternStat));
         analyze_point_shapes(r, c, color, &ps);
@@ -584,6 +650,69 @@ static void add_unique_point(int list[][2], int *count, int r, int c, int max_co
     (*count)++;
 }
 
+static uint64_t splitmix64(uint64_t *x)
+{
+    uint64_t z = (*x += 0x9e3779b97f4a7c15ULL);
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+}
+
+static void init_zobrist_once(void)
+{
+    if (g_zobrist_inited)
+        return;
+    g_zobrist_inited = 1;
+    g_zobrist_seed = (uint64_t)time(NULL) ^ 0x9e3779b97f4a7c15ULL;
+    for (int r = 0; r < SIZE; r++)
+    {
+        for (int c = 0; c < SIZE; c++)
+        {
+            for (int k = 0; k < 3; k++)
+                zobrist[r][c][k] = splitmix64(&g_zobrist_seed);
+        }
+    }
+    memset(tt_table, 0, sizeof(tt_table));
+    for (int d = 0; d < MAX_PLY; d++)
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            killer_moves[d][i][0] = -1;
+            killer_moves[d][i][1] = -1;
+        }
+    }
+}
+
+static uint64_t compute_zobrist_key(void)
+{
+    uint64_t key = 0;
+    for (int r = 0; r < SIZE; r++)
+    {
+        for (int c = 0; c < SIZE; c++)
+        {
+            int v = board[r][c];
+            if (v >= 0 && v <= 2 && v != EMPTY)
+                key ^= zobrist[r][c][v];
+        }
+    }
+    return key;
+}
+
+static inline void tt_store(uint64_t key, int depth, int value, int flag, int best_r, int best_c)
+{
+    TTEntry *e = &tt_table[key & TT_MASK];
+    if (e->key != key || depth >= e->depth)
+    {
+        e->key = key;
+        e->depth = depth;
+        e->value = value;
+        e->flag = (unsigned char)flag;
+        e->best_r = (signed char)best_r;
+        e->best_c = (signed char)best_c;
+    }
+}
+
+
 static void clear_hint_points(void)
 {
     g_hint_cnt = 0;
@@ -677,6 +806,23 @@ static void print_ai_profile(long long hints_ns, long long kill_ns, long long mi
            total_ms,
            g_nodes_kill, g_nodes_minimax,
            g_calls_evaluate_position, g_calls_score_move);
+}
+
+static void print_search_status(int r, int c, long long minimax_ns)
+{
+    double minimax_ms = ns_to_ms(minimax_ns);
+    double nps = (minimax_ns > 0) ? (double)g_nodes_minimax * 1e9 / (double)minimax_ns : 0.0;
+    if (r >= 0 && c >= 0)
+    {
+        printf("[AI-SEARCH] depth=%d timeup=%d nodes=%lld ms=%.2f nps=%.0fk/s best=%d%c\n",
+               g_last_completed_depth, g_last_timeup, g_nodes_minimax, minimax_ms, nps / 1000.0,
+               15 - r, (char)('a' + c));
+    }
+    else
+    {
+        printf("[AI-SEARCH] depth=%d timeup=%d nodes=%lld ms=%.2f nps=%.0fk/s best=--\n",
+               g_last_completed_depth, g_last_timeup, g_nodes_minimax, minimax_ms, nps / 1000.0);
+    }
 }
 
 // 加进评估历史里面
@@ -780,6 +926,7 @@ static int apply_move_ai_logged(int row, int col, int color, int eval_before,
                stage ? stage : "UNKNOWN", g_nodes_kill, g_nodes_minimax,
                g_last_kill_limit, g_last_threat_signal,
                15 - row, (char)('a' + col));
+    print_search_status(row, col, g_last_minimax_ns);
     clear_hint_points();
     return ok;
 }
@@ -838,6 +985,10 @@ int ai_move(int color, int *out_row, int *out_col)
     clear_hint_points();
     g_last_threat_signal = 0;
     g_last_kill_limit = 0;
+    g_last_completed_depth = 0;
+    g_last_timeup = 0;
+    g_last_minimax_ns = 0;
+    g_time_deadline_ns = now_ns() + (long long)MAX_THINK_MS * 1000000LL;
     if (move_count >= 4)
         eval_before = evaluate_position(color);
 
@@ -989,6 +1140,7 @@ int ai_move(int color, int *out_row, int *out_col)
     TICK(t_minimax_ns);
     int score = minimax(color, search_depth, -INF_SCORE, INF_SCORE, best);
     minimax_ns = TOCK(t_minimax_ns);
+    g_last_minimax_ns = minimax_ns;
     g_strict_legal = prev_strict;
     root_kill_checked = 0;
     g_enable_diversity = saved_diversity;
@@ -1115,7 +1267,7 @@ static int threat_level_at(int r, int c, int color, PatternStat *out_stat)
     board[r][c] = color;
     if (five_check(r, c, color))
     {
-        board[r][c] = EMPTY;
+        minimax_undo(r, c, color);
         if (out_stat)
             memset(out_stat, 0, sizeof(PatternStat));
         return 4;
@@ -1982,6 +2134,16 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
                         int last_r, int last_c, int pv_r, int pv_c, int allow_ext, int *best_move)
 {
     g_nodes_minimax++;
+    if (g_timeup)
+        return eval_for_root(color, root_color);
+    if ((g_nodes_minimax & (TIME_CHECK_INTERVAL - 1)) == 0)
+    {
+        if (now_ns() >= g_time_deadline_ns)
+        {
+            g_timeup = 1;
+            return eval_for_root(color, root_color);
+        }
+    }
     if (last_r >= 0 && last_c >= 0)
     {
         int last_player = opposite_color(color);
@@ -2001,6 +2163,28 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
     {
         pv_r = -1;
         pv_c = -1;
+    }
+
+    int alpha0 = alpha;
+    int beta0 = beta;
+    int tt_r = -1;
+    int tt_c = -1;
+    TTEntry *tte = &tt_table[g_zobrist_key & TT_MASK];
+    if (tte->key == g_zobrist_key)
+    {
+        tt_r = tte->best_r;
+        tt_c = tte->best_c;
+        if (tte->depth >= depth)
+        {
+            if (tte->flag == TT_EXACT)
+                return tte->value;
+            if (tte->flag == TT_LOWER && tte->value > alpha)
+                alpha = tte->value;
+            else if (tte->flag == TT_UPPER && tte->value < beta)
+                beta = tte->value;
+            if (alpha >= beta)
+                return tte->value;
+        }
     }
 
     if (depth == root_depth && color == root_color && !root_kill_checked && !g_skip_kill)
@@ -2034,6 +2218,9 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
             continue;
         if (depth == root_depth && color == root_color)
             s += g_hint_bonus[r][c];
+        if (r == tt_r && c == tt_c)
+            s += TT_MOVE_BONUS;
+        s += killer_bonus_at(depth, r, c);
         s += history_score[color][r][c];
         if (pv_r >= 0 && pv_c >= 0 && r == pv_r && c == pv_c)
             s += INF_SCORE / 8;
@@ -2052,6 +2239,9 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
         int s = score_move(r, c, color);
         if (depth == root_depth && color == root_color)
             s += g_hint_bonus[r][c];
+        if (r == tt_r && c == tt_c)
+            s += TT_MOVE_BONUS;
+        s += killer_bonus_at(depth, r, c);
         s += history_score[color][r][c];
         if (pv_r >= 0 && pv_c >= 0 && r == pv_r && c == pv_c)
             s += INF_SCORE / 8;
@@ -2076,6 +2266,8 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
 
     int maximizing = (color == root_color);
     int best = maximizing ? -INF_SCORE : INF_SCORE;
+    int local_best_r = -1;
+    int local_best_c = -1;
 
     for (int i = 0; i < limit; i++)
     {
@@ -2129,11 +2321,16 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
         last_col_white = prev_last_col_white;
         last_color = prev_last_color;
 
+        if (g_timeup)
+            break;
+
         if (maximizing)
         {
             if (val > best)
             {
                 best = val;
+                local_best_r = r;
+                local_best_c = c;
                 if (best_move)
                 {
                     best_move[0] = r;
@@ -2148,6 +2345,8 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
             if (val < best)
             {
                 best = val;
+                local_best_r = r;
+                local_best_c = c;
             }
             if (best < beta)
                 beta = best;
@@ -2163,10 +2362,29 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
         if (alpha >= beta)
         {
             history_score[color][r][c] += depth * depth;
+            int d = depth;
+            if (d >= MAX_PLY)
+                d = MAX_PLY - 1;
+            if (killer_moves[d][0][0] != r || killer_moves[d][0][1] != c)
+            {
+                killer_moves[d][1][0] = killer_moves[d][0][0];
+                killer_moves[d][1][1] = killer_moves[d][0][1];
+                killer_moves[d][0][0] = r;
+                killer_moves[d][0][1] = c;
+            }
             break;
         }
     }
 
+    if (!g_timeup)
+    {
+        int flag = TT_EXACT;
+        if (best <= alpha0)
+            flag = TT_UPPER;
+        else if (best >= beta0)
+            flag = TT_LOWER;
+        tt_store(g_zobrist_key, depth, best, flag, local_best_r, local_best_c);
+    }
     return best;
 }
 
@@ -2178,11 +2396,22 @@ int minimax(int color, int depth, int alpha, int beta, int *best_move)
     int pv_r = -1, pv_c = -1;
     int best_score = evaluate_position(color);
     int best_local[2] = {-1, -1};
+    g_timeup = 0;
+    g_last_completed_depth = 0;
+    {
+        long long now = now_ns();
+        if (g_time_deadline_ns <= 0 || g_time_deadline_ns < now)
+            g_time_deadline_ns = now + (long long)MAX_THINK_MS * 1000000LL;
+    }
+    init_zobrist_once();
+    g_zobrist_key = compute_zobrist_key();
 
     for (int d = 1; d <= depth; d++)
     {
         int iter_best[2] = {-1, -1};
         int score = minimax_impl(color, d, alpha, beta, color, d, last_r, last_c, pv_r, pv_c, 1, iter_best);
+        if (g_timeup)
+            break;
         best_score = score;
         if (iter_best[0] >= 0)
         {
@@ -2191,9 +2420,11 @@ int minimax(int color, int depth, int alpha, int beta, int *best_move)
             pv_r = iter_best[0];
             pv_c = iter_best[1];
         }
+        g_last_completed_depth = d;
         if (best_score >= INF_SCORE - d)
             break;
     }
+    g_last_timeup = g_timeup;
 
     if (best_move && best_local[0] >= 0)
     {
