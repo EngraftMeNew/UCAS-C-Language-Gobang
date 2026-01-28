@@ -326,6 +326,53 @@ int generate_forced_defenses(int atk_color, int def_color, int last_r, int last_
     }
 
     if (count == 0)
-        return -1;
+    {
+        // Fallback: add top global threats for atk_color as defense points.
+        int cand[SIZE * SIZE][2];
+        int cand_cnt = generate_candidates_radius(atk_color, 3, cand);
+        int best_r[2] = {-1, -1};
+        int best_c[2] = {-1, -1};
+        int best_score[2] = {-1, -1};
+        for (int i = 0; i < cand_cnt; i++)
+        {
+            int r = cand[i][0];
+            int c = cand[i][1];
+            if (!is_legal_move(r, c, def_color))
+                continue;
+            board[r][c] = atk_color;
+            PatternStat stat;
+            memset(&stat, 0, sizeof(PatternStat));
+            analyze_point_shapes(r, c, atk_color, &stat);
+            int threat = stat.live_four + stat.rush_four + stat.live_three + stat.jump_three;
+            int score = score_patterns(&stat);
+            if (five_check(r, c, atk_color))
+                score += 1000000;
+            board[r][c] = EMPTY;
+            if (threat <= 0)
+                continue;
+            if (score > best_score[0])
+            {
+                best_score[1] = best_score[0];
+                best_r[1] = best_r[0];
+                best_c[1] = best_c[0];
+                best_score[0] = score;
+                best_r[0] = r;
+                best_c[0] = c;
+            }
+            else if (score > best_score[1])
+            {
+                best_score[1] = score;
+                best_r[1] = r;
+                best_c[1] = c;
+            }
+        }
+        for (int i = 0; i < 2; i++)
+        {
+            if (best_r[i] >= 0 && count < max_moves)
+                add_unique_move(moves, &count, best_r[i], best_c[i]);
+        }
+        if (count == 0)
+            return -1;
+    }
     return count;
 }
