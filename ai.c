@@ -2,8 +2,18 @@
 #include <stdlib.h>
 #include <time.h>
 #include <stdio.h>
+#include <string.h>
 
 #define TT_MASK (TT_SIZE - 1)
+#define ORDER_PV_BONUS 900000000
+#define ORDER_TT_BONUS 800000000
+#define ORDER_FORCE_WIN 700000000
+#define ORDER_FORCE_BLOCK 600000000
+#define ORDER_FORCE_LIVE_FOUR 500000000
+#define ORDER_FORCE_RUSH_FOUR 400000000
+#define ORDER_KILLER_1 200000
+#define ORDER_KILLER_2 150000
+#define MAX_PLY MAX_MOVES
 
 
 static clock_t time_deadline = 0;
@@ -14,6 +24,9 @@ typedef struct
     int r;
     int c;
     int score;
+    int force;
+    int is_pv;
+    int is_tt;
 } ScoredMove;
 
 
@@ -36,6 +49,9 @@ enum
 
 static TTEntry tt[TT_SIZE];
 static int tt_inited = 0;
+static int killer_moves[MAX_PLY][2][2];
+static int history_heur[3][SIZE][SIZE];
+static int scored_move_cmp_desc(const void *a, const void *b);
 
 static void tt_init(void)
 {
@@ -49,6 +65,160 @@ static void tt_init(void)
         tt[i].best_c = -1;
     }
     tt_inited = 1;
+}
+
+static void clear_heuristics(void)
+{
+    memset(history_heur, 0, sizeof(history_heur));
+    for (int i = 0; i < MAX_PLY; i++)
+    {
+        killer_moves[i][0][0] = -1;
+        killer_moves[i][0][1] = -1;
+        killer_moves[i][1][0] = -1;
+        killer_moves[i][1][1] = -1;
+    }
+}
+
+static int same_move(int r1, int c1, int r2, int c2)
+{
+    return (r1 == r2 && c1 == c2);
+}
+
+static void add_killer(int ply, int r, int c)
+{
+    if (ply < 0 || ply >= MAX_PLY)
+        return;
+    if (same_move(killer_moves[ply][0][0], killer_moves[ply][0][1], r, c))
+        return;
+    killer_moves[ply][1][0] = killer_moves[ply][0][0];
+    killer_moves[ply][1][1] = killer_moves[ply][0][1];
+    killer_moves[ply][0][0] = r;
+    killer_moves[ply][0][1] = c;
+}
+
+enum
+{
+    FORCE_NONE = 0,
+    FORCE_WIN = 1,
+    FORCE_BLOCK = 2,
+    FORCE_LIVE_FOUR = 3,
+    FORCE_RUSH_FOUR = 4
+};
+
+static int classify_force_move(int r, int c, int color)
+{
+    int opp = opposite_color(color);
+
+    do_move_fast(r, c, color);
+    if (five_check(r, c, color))
+    {
+        undo_move_fast(r, c, color);
+        return FORCE_WIN;
+    }
+    PatternStat ps;
+    analyze_point(r, c, color, &ps);
+    int live_four = ps.live_four > 0;
+    int rush_four = ps.rush_four > 0;
+    undo_move_fast(r, c, color);
+    if (live_four)
+        return FORCE_LIVE_FOUR;
+    if (rush_four)
+        return FORCE_RUSH_FOUR;
+
+    do_move_fast(r, c, opp);
+    int opp_win = five_check(r, c, opp);
+    undo_move_fast(r, c, opp);
+    if (opp_win)
+        return FORCE_BLOCK;
+
+    return FORCE_NONE;
+}
+
+static void order_moves(ScoredMove *moves, int cnt, int color, int ply,
+                        int pv_r, int pv_c, int tt_r, int tt_c)
+{
+    for (int i = 0; i < cnt; i++)
+    {
+        int r = moves[i].r;
+        int c = moves[i].c;
+        int order = moves[i].score;
+        int force = classify_force_move(r, c, color);
+        moves[i].force = (force != FORCE_NONE);
+        moves[i].is_pv = (pv_r >= 0 && pv_c >= 0 && same_move(r, c, pv_r, pv_c));
+        moves[i].is_tt = (!moves[i].is_pv && tt_r >= 0 && tt_c >= 0 &&
+                          same_move(r, c, tt_r, tt_c));
+
+        if (moves[i].is_pv)
+            order += ORDER_PV_BONUS;
+        else if (moves[i].is_tt)
+            order += ORDER_TT_BONUS;
+
+        switch (force)
+        {
+        case FORCE_WIN:
+            order += ORDER_FORCE_WIN;
+            break;
+        case FORCE_BLOCK:
+            order += ORDER_FORCE_BLOCK;
+            break;
+        case FORCE_LIVE_FOUR:
+            order += ORDER_FORCE_LIVE_FOUR;
+            break;
+        case FORCE_RUSH_FOUR:
+            order += ORDER_FORCE_RUSH_FOUR;
+            break;
+        default:
+            break;
+        }
+
+        if (ply >= 0 && ply < MAX_PLY)
+        {
+            if (same_move(r, c, killer_moves[ply][0][0], killer_moves[ply][0][1]))
+                order += ORDER_KILLER_1;
+            else if (same_move(r, c, killer_moves[ply][1][0], killer_moves[ply][1][1]))
+                order += ORDER_KILLER_2;
+        }
+
+        order += history_heur[color][r][c];
+        moves[i].score = order;
+    }
+
+    ScoredMove tmp[cnt];
+    int n = 0;
+    int pv_end = 0;
+    int tt_end = 0;
+    int force_end = 0;
+
+    for (int i = 0; i < cnt; i++)
+        if (moves[i].is_pv)
+            tmp[n++] = moves[i];
+    pv_end = n;
+
+    for (int i = 0; i < cnt; i++)
+        if (!moves[i].is_pv && moves[i].is_tt)
+            tmp[n++] = moves[i];
+    tt_end = n;
+
+    for (int i = 0; i < cnt; i++)
+        if (!moves[i].is_pv && !moves[i].is_tt && moves[i].force)
+            tmp[n++] = moves[i];
+    force_end = n;
+
+    for (int i = 0; i < cnt; i++)
+        if (!moves[i].is_pv && !moves[i].is_tt && !moves[i].force)
+            tmp[n++] = moves[i];
+
+    if (pv_end > 1)
+        qsort(tmp, pv_end, sizeof(ScoredMove), scored_move_cmp_desc);
+    if (tt_end > pv_end + 1)
+        qsort(tmp + pv_end, tt_end - pv_end, sizeof(ScoredMove), scored_move_cmp_desc);
+    if (force_end > tt_end + 1)
+        qsort(tmp + tt_end, force_end - tt_end, sizeof(ScoredMove), scored_move_cmp_desc);
+    if (cnt > force_end + 1)
+        qsort(tmp + force_end, cnt - force_end, sizeof(ScoredMove), scored_move_cmp_desc);
+
+    for (int i = 0; i < cnt; i++)
+        moves[i] = tmp[i];
 }
 
 static int scored_move_cmp_desc(const void *a, const void *b)
@@ -174,14 +344,16 @@ static int generate_scored_moves(int color, int radius, ScoredMove *out, int max
         out[out_cnt].r = r;
         out[out_cnt].c = c;
         out[out_cnt].score = s;
+        out[out_cnt].force = 0;
+        out[out_cnt].is_pv = 0;
+        out[out_cnt].is_tt = 0;
         out_cnt++;
     }
-    qsort(out, out_cnt, sizeof(ScoredMove), scored_move_cmp_desc);
     return out_cnt;
 }
 
 static int minimax(int color, int depth, int alpha, int beta,
-                   int last_r, int last_c, int last_color)
+                   int last_r, int last_c, int last_color, int ply)
 {
     nodes++;
     if (timeup)
@@ -195,8 +367,8 @@ static int minimax(int color, int depth, int alpha, int beta,
     if (last_color != EMPTY && five_check(last_r, last_c, last_color))
     {
         if (last_color == color)
-            return INF_SCORE - depth;
-        return -INF_SCORE + depth;
+            return INF_SCORE - ply;
+        return -INF_SCORE + ply;
     }
     if (depth == 0)
         return evaluate_position(color);
@@ -230,22 +402,9 @@ static int minimax(int color, int depth, int alpha, int beta,
         return evaluate_position(color);
 
     int limit = width_for_depth(depth);
+    order_moves(moves, cnt, color, ply, -1, -1, tt_best_r, tt_best_c);
     if (cnt > limit)
         cnt = limit;
-
-    if (tt_best_r >= 0 && tt_best_c >= 0)
-    {
-        for (int i = 0; i < cnt; i++)
-        {
-            if (moves[i].r == tt_best_r && moves[i].c == tt_best_c)
-            {
-                ScoredMove tmp = moves[0];
-                moves[0] = moves[i];
-                moves[i] = tmp;
-                break;
-            }
-        }
-    }
 
     int opp = opposite_color(color);
     int best_val = -INF_SCORE;
@@ -257,7 +416,7 @@ static int minimax(int color, int depth, int alpha, int beta,
         int r = moves[i].r;
         int c = moves[i].c;
         do_move_fast(r, c, color);
-        int val = -minimax(opp, depth - 1, -beta, -alpha, r, c, color);
+        int val = -minimax(opp, depth - 1, -beta, -alpha, r, c, color, ply + 1);
         undo_move_fast(r, c, color);
 
         if (timeup)
@@ -272,7 +431,14 @@ static int minimax(int color, int depth, int alpha, int beta,
         if (val > alpha)
             alpha = val;
         if (alpha >= beta)
+        {
+            if (!moves[i].force && !moves[i].is_tt && !moves[i].is_pv)
+            {
+                add_killer(ply, r, c);
+                history_heur[color][r][c] += depth * depth;
+            }
             break;
+        }
     }
 
     if (!timeup)
@@ -326,6 +492,7 @@ int ai_move(int color, int *out_row, int *out_col)
 {
     clock_t t0 = clock();
     tt_init();
+    clear_heuristics();
     timeup = 0;
     nodes = 0;
     time_deadline = t0 + (clock_t)((double)AI_TIME_LIMIT_MS * CLOCKS_PER_SEC / 1000.0);
@@ -376,36 +543,35 @@ int ai_move(int color, int *out_row, int *out_col)
     int pv_c = -1;
     int max_depth = SEARCH_DEPTH;
 
+    int tt_root_r = -1;
+    int tt_root_c = -1;
+    TTEntry *root_entry = &tt[zkey & TT_MASK];
+    if (root_entry->depth >= 0 && root_entry->key == zkey)
+    {
+        tt_root_r = root_entry->best_r;
+        tt_root_c = root_entry->best_c;
+    }
+
     for (int depth = 1; depth <= max_depth; depth++)
     {
         int limit = width_for_depth(depth);
-        if (cnt < limit)
-            limit = cnt;
-
-        if (pv_r >= 0 && pv_c >= 0)
-        {
-            for (int i = 0; i < limit; i++)
-            {
-                if (moves[i].r == pv_r && moves[i].c == pv_c)
-                {
-                    ScoredMove tmp = moves[0];
-                    moves[0] = moves[i];
-                    moves[i] = tmp;
-                    break;
-                }
-            }
-        }
+        int search_cnt = cnt;
+        if (search_cnt < limit)
+            limit = search_cnt;
+        order_moves(moves, search_cnt, color, 0, pv_r, pv_c, tt_root_r, tt_root_c);
+        if (search_cnt > limit)
+            search_cnt = limit;
 
         int depth_best_r = moves[0].r;
         int depth_best_c = moves[0].c;
         int depth_best_score = -INF_SCORE;
 
-        for (int i = 0; i < limit; i++)
+        for (int i = 0; i < search_cnt; i++)
         {
             int rr = moves[i].r;
             int cc = moves[i].c;
             do_move_fast(rr, cc, color);
-            int val = -minimax(opp, depth - 1, -INF_SCORE, INF_SCORE, rr, cc, color);
+            int val = -minimax(opp, depth - 1, -INF_SCORE, INF_SCORE, rr, cc, color, 1);
             undo_move_fast(rr, cc, color);
 
             if (timeup)

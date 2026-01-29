@@ -93,6 +93,7 @@ int input_move(int color)
         if (!place_move(r, c, color))
         {
             printf("Illegal move.\n");
+            printf("Please re-input your move (row,col):");
             continue;
         }
         return 1;

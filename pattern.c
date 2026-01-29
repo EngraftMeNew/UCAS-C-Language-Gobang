@@ -121,9 +121,22 @@ static void eval_dir(int row, int col, int dx, int dy, int color, PatternStat *p
     }
 
     int win_pts = count_five_points_for_origin(row, col, dx, dy, color);
+    int is_live_four = 0;
+    int is_rush_four = 0;
     if (win_pts >= 2)
-        ps->live_four++;
+        is_live_four = 1;
     else if (win_pts == 1)
+        is_rush_four = 1;
+    else if (total == 4)
+    {
+        if (open_left && open_right)
+            is_live_four = 1;
+        else if (open_left || open_right)
+            is_rush_four = 1;
+    }
+    if (is_live_four)
+        ps->live_four++;
+    else if (is_rush_four)
         ps->rush_four++;
 
     if (total <= 3)
