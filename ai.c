@@ -9,7 +9,7 @@
 #include <math.h>
 #include <stdint.h>
 
-static const int MAX_THINK_MS = 25000;
+static const int MAX_THINK_MS = 15000;
 
 static inline long long now_ns(void)
 {
@@ -109,7 +109,8 @@ static int pos_value(int row, int col);
 static int compute_dynamic_radius(int color, int last_r, int last_c);
 static void add_unique_point(int list[][2], int *count, int r, int c, int max_count);
 static int collect_forced_points(int color, int radius, int out[][2], int max_out);
-static int collect_forced_scored_points(int color, int radius, ScoredMove out[], int max_out);
+static int collect_kill_threat_moves(int color, int out[][2], int max_out);
+static int score_points_list(const int pts[][2], int cnt, int color, ScoredMove out[], int max_out);
 static int collect_normal_points(int color, int radius, const int forced_pts[][2], int forced_cnt,
                                  int out[][2], int max_out);
 static int collect_normal_scored_points(int color, int radius, const int forced_pts[][2], int forced_cnt,
@@ -1808,10 +1809,55 @@ static int collect_forced_points(int color, int radius, int out[][2], int max_ou
 }
 
 // 普通候选点
-static int collect_forced_scored_points(int color, int radius, ScoredMove out[], int max_out)
+static int collect_kill_threat_moves(int color, int out[][2], int max_out)
 {
-    int pts[SIZE * SIZE][2];
-    int cnt = collect_forced_points(color, radius, pts, SIZE * SIZE);
+    if (max_out <= 0)
+        return 0;
+    int count = 0;
+    for (int r = 0; r < SIZE; r++)
+    {
+        for (int c = 0; c < SIZE; c++)
+        {
+            if (board[r][c] != EMPTY)
+                continue;
+            if (!is_legal_move(r, c, color))
+                continue;
+            board[r][c] = color;
+            PatternStat ps;
+            ForkInfo info;
+            memset(&ps, 0, sizeof(PatternStat));
+            memset(&info, 0, sizeof(ForkInfo));
+            analyze_point_shapes(r, c, color, &ps);
+            fork_strength_after_move(r, c, color, &ps, &info);
+            board[r][c] = EMPTY;
+            int threat = 0;
+            if (info.win_count >= 1)
+                threat = 1;
+            else if (info.rush_four > 0 && info.three_count > 0)
+                threat = 1;
+            else if (info.live_four > 0 && info.three_count > 0)
+                threat = 1;
+            else if (info.rush_four >= 2)
+                threat = 1;
+            else if (info.three_count >= 2)
+                threat = 1;
+            else if (ps.live_four > 0 || ps.rush_four > 0)
+                threat = 1;
+            if (threat)
+            {
+                out[count][0] = r;
+                out[count][1] = c;
+                count++;
+                if (count >= max_out)
+                    return count;
+            }
+        }
+    }
+    return count;
+}
+
+static int score_points_list(const int pts[][2], int cnt, int color, ScoredMove out[], int max_out)
+{
     int out_cnt = 0;
     for (int i = 0; i < cnt && out_cnt < max_out; i++)
     {
@@ -2618,20 +2664,23 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
     }
 
     int radius = compute_dynamic_radius(color, last_r, last_c);
-    ScoredMove forced_scored[SIZE * SIZE];
-    int forced_cnt = collect_forced_scored_points(color, radius, forced_scored, SIZE * SIZE);
     int forced_pts[SIZE * SIZE][2];
-    for (int i = 0; i < forced_cnt; i++)
+    int forced_cnt = collect_forced_points(color, radius, forced_pts, SIZE * SIZE);
+    if (depth == root_depth && color == root_color)
     {
-        forced_pts[i][0] = forced_scored[i].r;
-        forced_pts[i][1] = forced_scored[i].c;
+        int kill_pts[SIZE * SIZE][2];
+        int kill_cnt = collect_kill_threat_moves(color, kill_pts, SIZE * SIZE);
+        for (int i = 0; i < kill_cnt; i++)
+            add_unique_point(forced_pts, &forced_cnt, kill_pts[i][0], kill_pts[i][1], SIZE * SIZE);
     }
+    ScoredMove forced_scored[SIZE * SIZE];
+    int forced_scored_cnt = score_points_list(forced_pts, forced_cnt, color, forced_scored, SIZE * SIZE);
     ScoredMove normal_scored[SIZE * SIZE];
     int normal_cnt = collect_normal_scored_points(color, radius, forced_pts, forced_cnt, normal_scored, MAX_NORMAL_MOVES);
 
     ScoredMove top_moves[SIZE * SIZE];
     int limit = 0;
-    for (int i = 0; i < forced_cnt; i++)
+    for (int i = 0; i < forced_scored_cnt; i++)
     {
         int r = forced_scored[i].r;
         int c = forced_scored[i].c;
