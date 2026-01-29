@@ -416,7 +416,17 @@ static int minimax(int color, int depth, int alpha, int beta,
         int r = moves[i].r;
         int c = moves[i].c;
         do_move_fast(r, c, color);
-        int val = -minimax(opp, depth - 1, -beta, -alpha, r, c, color, ply + 1);
+        int val;
+        if (i == 0)
+        {
+            val = -minimax(opp, depth - 1, -beta, -alpha, r, c, color, ply + 1);
+        }
+        else
+        {
+            val = -minimax(opp, depth - 1, -alpha - 1, -alpha, r, c, color, ply + 1);
+            if (!timeup && val > alpha && val < beta)
+                val = -minimax(opp, depth - 1, -beta, -alpha, r, c, color, ply + 1);
+        }
         undo_move_fast(r, c, color);
 
         if (timeup)
