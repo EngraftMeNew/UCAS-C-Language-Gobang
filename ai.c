@@ -103,8 +103,11 @@ static int collect_forced_points(int color, int radius, int out[][2], int max_ou
 static int collect_normal_points(int color, int radius, const int forced_pts[][2], int forced_cnt,
                                  int out[][2], int max_out);
 static int fork_strength_after_move(int r, int c, int color, const PatternStat *ps, ForkInfo *info);
+static int fork_strength_for_move(int r, int c, int color, ForkInfo *info);
 static int has_strong_followup(int r, int c, int color);
 static int counter_score_move(int r, int c, int color);
+static int pick_best_scored_move(int color, int last_r, int last_c, int out_move[2]);
+static int opponent_has_strong_fork(int opp_color);
 
 // 最近三步
 static int ai_last_row[3] = {-1, -1, -1};
@@ -1538,6 +1541,27 @@ static int fork_strength_for_move(int r, int c, int color, ForkInfo *info)
     return fork;
 }
 
+static int opponent_has_strong_fork(int opp_color)
+{
+    Move fork_moves[MAX_FORK_CANDS];
+    int fork_cnt = collect_fork_candidates(opp_color, 3, fork_moves, MAX_FORK_CANDS);
+    for (int i = 0; i < fork_cnt; i++)
+    {
+        ForkInfo info;
+        memset(&info, 0, sizeof(ForkInfo));
+        int fork = fork_strength_for_move(fork_moves[i].r, fork_moves[i].c, opp_color, &info);
+        if (fork <= -INF_SCORE / 2)
+            continue;
+        if (info.win_count >= 1)
+            return 1;
+        if ((info.rush_four > 0 && info.three_count > 0) ||
+            (info.live_four > 0 && info.three_count > 0) ||
+            info.rush_four >= 2 || info.three_count >= 2)
+            return 1;
+    }
+    return 0;
+}
+
 // 加一圈中心环候选点，鼓励换战场
 // 启发式，避免局部打转
 static void add_center_ring_points(int color, int out[][2], int *count, int max_count)
@@ -2428,6 +2452,10 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
             val = (color == root_color) ? (INF_SCORE - depth) : (-INF_SCORE + depth);
         }
         else if (opp_win_cnt > 0)
+        {
+            val = (opp == root_color) ? (INF_SCORE - depth) : (-INF_SCORE + depth);
+        }
+        else if (depth >= root_depth - 1 && opponent_has_strong_fork(opp))
         {
             val = (opp == root_color) ? (INF_SCORE - depth) : (-INF_SCORE + depth);
         }
