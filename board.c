@@ -44,7 +44,7 @@ void record_move(int row, int col, int color)
     FILE *f = fopen("record.txt", "a");
     if (f)
     {
-        fprintf(f, "%s:%d%c\n", color == BLACK ? "black" : "white", row + 1, 'a' + col);
+        fprintf(f, "%s:%d%c\n", color == BLACK ? "black" : "white", SIZE - row, 'a' + col);
         fclose(f);
     }
 }
@@ -57,7 +57,14 @@ int undo_moves(int steps)
         move_count--;
         int r = move_history[move_count][0];
         int c = move_history[move_count][1];
+        int color = move_history[move_count][2];
         board[r][c] = EMPTY;
+        FILE *f = fopen("record.txt", "a");
+        if (f)
+        {
+            fprintf(f, "undo:%s:%d%c\n", color == BLACK ? "black" : "white", SIZE - r, 'a' + c);
+            fclose(f);
+        }
         steps--;
         undone++;
     }

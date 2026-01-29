@@ -2590,6 +2590,41 @@ static int pick_forced_block(int color, int out_move[2])
             continue;
 
         int s = counter_score_move(r, c, color);
+        // Penalize blocks that allow an immediate strong fork reply.
+        int reply_penalty = 0;
+        board[r][c] = color;
+        Move fork_moves[MAX_FORK_CANDS];
+        int fork_cnt = collect_fork_candidates(opp, 3, fork_moves, MAX_FORK_CANDS);
+        for (int k = 0; k < fork_cnt; k++)
+        {
+            ForkInfo reply_info;
+            memset(&reply_info, 0, sizeof(ForkInfo));
+            int fork = fork_strength_for_move(fork_moves[k].r, fork_moves[k].c, opp, &reply_info);
+            if (fork <= -INF_SCORE / 2)
+                continue;
+            if (reply_info.win_count >= 1)
+            {
+                reply_penalty = INF_SCORE / 2;
+                break;
+            }
+            if (reply_info.rush_four > 0 && reply_info.three_count > 0)
+            {
+                if (reply_penalty < 300000)
+                    reply_penalty = 300000;
+            }
+            else if (reply_info.live_four > 0 || reply_info.rush_four > 0)
+            {
+                if (reply_penalty < 220000)
+                    reply_penalty = 220000;
+            }
+            else if (reply_info.three_count >= 2)
+            {
+                if (reply_penalty < 180000)
+                    reply_penalty = 180000;
+            }
+        }
+        board[r][c] = EMPTY;
+        s -= reply_penalty;
         if (s > best_score)
         {
             best_score = s;
