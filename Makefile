@@ -27,7 +27,7 @@ clean:
 	@if exist $(TARGET) del $(TARGET)
 	@if exist $(BUILD_DIR) rmdir /S /Q $(BUILD_DIR)
 
-run: clean $(TARGET)
+run: preclean clean $(TARGET)
 	@powershell -NoProfile -Command "chcp 65001 *> $$null; [Console]::OutputEncoding=[Text.UTF8Encoding]::new(); [Console]::InputEncoding=[Text.UTF8Encoding]::new(); .\$(TARGET)"
 
 

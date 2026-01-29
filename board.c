@@ -63,6 +63,7 @@ int place_move(int row, int col, int color)
     return 1;
 }
 
+// 悔棋操作
 int undo_moves(int steps)
 {
     int undone = 0;
@@ -87,7 +88,7 @@ int undo_moves(int steps)
         int r = move_history[i][0];
         int c = move_history[i][1];
         int color = move_history[i][2];
-        if (color == BLACK && last_row_black < 0)
+        if (color == BLACK && last_row_black < 0) // 加入<0是为了只做一次赋值
         {
             last_row_black = r;
             last_col_black = c;

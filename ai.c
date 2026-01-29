@@ -1,5 +1,7 @@
-﻿#include "head.h"
+#include "head.h"
 #include <stdlib.h>
+#include <time.h>
+#include <stdio.h>
 
 typedef struct
 {
@@ -203,6 +205,7 @@ static int find_immediate_win(int color, int *out_r, int *out_c)
 
 int ai_move(int color, int *out_row, int *out_col)
 {
+    clock_t t0 = clock();
     int r = -1, c = -1;
     int opp = opposite_color(color);
 
@@ -214,6 +217,9 @@ int ai_move(int color, int *out_row, int *out_col)
                 *out_row = r;
             if (out_col)
                 *out_col = c;
+            clock_t t1 = clock();
+            double ms = 1000.0 * (double)(t1 - t0) / (double)CLOCKS_PER_SEC;
+            printf("[AI] time=%.2fms\n", ms);
             return 1;
         }
     }
@@ -226,6 +232,9 @@ int ai_move(int color, int *out_row, int *out_col)
                 *out_row = r;
             if (out_col)
                 *out_col = c;
+            clock_t t1 = clock();
+            double ms = 1000.0 * (double)(t1 - t0) / (double)CLOCKS_PER_SEC;
+            printf("[AI] time=%.2fms\n", ms);
             return 1;
         }
     }
@@ -265,5 +274,8 @@ int ai_move(int color, int *out_row, int *out_col)
         *out_row = best_r;
     if (out_col)
         *out_col = best_c;
+    clock_t t1 = clock();
+    double ms = 1000.0 * (double)(t1 - t0) / (double)CLOCKS_PER_SEC;
+    printf("[AI] time=%.2fms\n", ms);
     return 1;
 }

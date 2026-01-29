@@ -1,5 +1,91 @@
-﻿#include "head.h"
+#include "head.h"
 #include <string.h>
+
+enum
+{
+    LINE_RADIUS = 4,
+    LINE_LEN = LINE_RADIUS * 2 + 1
+};
+
+static int origin_in_segment(int start_r, int start_c, int dx, int dy, int len,
+                             int origin_r, int origin_c)
+{
+    int r = start_r;
+    int c = start_c;
+    for (int i = 0; i < len; i++)
+    {
+        if (r == origin_r && c == origin_c)
+            return 1;
+        r += dy;
+        c += dx;
+    }
+    return 0;
+}
+
+static int count_five_points_for_origin(int origin_r, int origin_c, int dx, int dy, int color)
+{
+    int count = 0;
+    for (int k = -LINE_RADIUS; k <= LINE_RADIUS; k++)
+    {
+        int r = origin_r + k * dy;
+        int c = origin_c + k * dx;
+        if (!is_in_board(r, c))
+            continue;
+        if (board[r][c] != EMPTY)
+            continue;
+        if (!is_legal_move_fast(r, c, color))
+            continue;
+
+        board[r][c] = color;
+        int left = 0;
+        int rr = r - dy;
+        int cc = c - dx;
+        while (is_in_board(rr, cc) && board[rr][cc] == color)
+        {
+            left++;
+            rr -= dy;
+            cc -= dx;
+        }
+        int right = 0;
+        rr = r + dy;
+        cc = c + dx;
+        while (is_in_board(rr, cc) && board[rr][cc] == color)
+        {
+            right++;
+            rr += dy;
+            cc += dx;
+        }
+        int total = left + right + 1;
+        int start_r = r - dy * left;
+        int start_c = c - dx * left;
+        if (total >= 5 && origin_in_segment(start_r, start_c, dx, dy, total, origin_r, origin_c))
+            count++;
+        board[r][c] = EMPTY;
+    }
+    return count;
+}
+
+static int would_make_live_four(int origin_r, int origin_c, int dx, int dy, int color)
+{
+    for (int k = -LINE_RADIUS; k <= LINE_RADIUS; k++)
+    {
+        int r = origin_r + k * dy;
+        int c = origin_c + k * dx;
+        if (!is_in_board(r, c))
+            continue;
+        if (board[r][c] != EMPTY)
+            continue;
+        if (!is_legal_move_fast(r, c, color))
+            continue;
+
+        board[r][c] = color;
+        int win_pts = count_five_points_for_origin(origin_r, origin_c, dx, dy, color);
+        board[r][c] = EMPTY;
+        if (win_pts >= 2)
+            return 1;
+    }
+    return 0;
+}
 
 static void eval_dir(int row, int col, int dx, int dy, int color, PatternStat *ps)
 {
@@ -34,22 +120,18 @@ static void eval_dir(int row, int col, int dx, int dy, int color, PatternStat *p
         return;
     }
 
-    if (total == 4)
-    {
-        if (open_left && open_right)
-            ps->live_four++;
-        else if (open_left || open_right)
-            ps->rush_four++;
-        return;
-    }
+    int win_pts = count_five_points_for_origin(row, col, dx, dy, color);
+    if (win_pts >= 2)
+        ps->live_four++;
+    else if (win_pts == 1)
+        ps->rush_four++;
 
-    if (total == 3)
+    if (total <= 3)
     {
-        if (open_left && open_right)
+        if (would_make_live_four(row, col, dx, dy, color))
             ps->live_three++;
-        else if (open_left || open_right)
+        else if (total == 3 && (open_left || open_right))
             ps->rush_three++;
-        return;
     }
 
     if (total == 2)
@@ -58,7 +140,6 @@ static void eval_dir(int row, int col, int dx, int dy, int color, PatternStat *p
             ps->live_two++;
         else if (open_left || open_right)
             ps->rush_two++;
-        return;
     }
 }
 

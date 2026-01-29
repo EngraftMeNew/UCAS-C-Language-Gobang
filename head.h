@@ -1,4 +1,4 @@
-﻿#ifndef HEAD_H
+#ifndef HEAD_H
 #define HEAD_H
 
 #include "config.h"
@@ -29,6 +29,7 @@ int input_move(int color);
 int is_in_board(int row, int col);
 int count_continuous(int row, int col, int dx, int dy, int color);
 int five_check(int row, int col, int color);
+int is_legal_move_fast(int row, int col, int color);
 int is_legal_move(int row, int col, int color);
 
 int collect_candidates(int out[][2], int max_out, int radius);

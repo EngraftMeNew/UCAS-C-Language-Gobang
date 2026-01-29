@@ -6,7 +6,8 @@ void pvp(void)
     turn = BLACK;
     while (1)
     {
-        printf("Player %d's turn. Input: row col (u=undo, q=quit): ", turn);
+        printf("Player %d's turn.\n", turn);
+        printf("Please input your move (row,col): ");
         int moved = input_move(turn);
         if (moved < 0)
             return;
@@ -38,7 +39,7 @@ void pve(void)
     {
         if (turn == human_color)
         {
-            printf("Your turn. Input: row col (u=undo, q=quit): ");
+            printf("Please input your move (row,col): ");
             int moved = input_move(turn);
             if (moved < 0)
                 return;

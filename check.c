@@ -1,5 +1,6 @@
-﻿#include "head.h"
+#include "head.h"
 #include <string.h>
+#include <math.h>
 
 enum
 {
@@ -7,6 +8,22 @@ enum
     LINE_LEN = LINE_RADIUS * 2 + 1
 };
 
+
+// 合法栈
+static int legal_stack_count = 0;
+static int legal_stack[MAX_MOVES][2];
+
+static int legal_stack_contains(int row, int col)
+{
+    for (int i = 0; i < legal_stack_count; i++)
+    {
+        if (legal_stack[i][0] == row && legal_stack[i][1] == col)
+            return 1;
+    }
+    return 0;
+}
+
+// 提取一行
 static void extract_line(int row, int col, int dx, int dy, int color, char line[LINE_LEN + 1])
 {
     int idx = 0;
@@ -104,7 +121,6 @@ int count_continuous(int row, int col, int dx, int dy, int color)
 
 int five_check(int row, int col, int color)
 {
-
     for (int i = 0; i < 4; i++)
     {
         int len = count_continuous(row, col, dirs[i][0], dirs[i][1], color);
@@ -122,21 +138,57 @@ int five_check(int row, int col, int color)
     return 0;
 }
 
+
+int is_legal_move_fast(int row, int col, int color)
+{
+    if (!is_in_board(row, col))
+        return 0;
+    if (board[row][col] != EMPTY)
+        return 0;
+    if (color != BLACK)
+        return 1;
+
+    board[row][col] = color;
+    int max_len = 0;
+    for (int i = 0; i < 4; i++)
+    {
+        int len = count_continuous(row, col, dirs[i][0], dirs[i][1], color);
+        if (len > max_len)
+            max_len = len;
+    }
+    board[row][col] = EMPTY;
+    if (max_len > 5)
+        return 0;
+    return 1;
+}
+
 int is_legal_move(int row, int col, int color)
 {
     if (!is_in_board(row, col))
         return 0;
     if (board[row][col] != EMPTY)
         return 0;
-    // 白棋无所谓
     if (color != BLACK)
         return 1;
 
+    if (legal_stack_contains(row, col))
+        return 1;
+
+    int skip_live_three = (legal_stack_count > 0);
+    int pushed = 0;
+    if (legal_stack_count < MAX_MOVES)
+    {
+        legal_stack[legal_stack_count][0] = row;
+        legal_stack[legal_stack_count][1] = col;
+        legal_stack_count++;
+        pushed = 1;
+    }
+
+    int legal = 1;
     board[row][col] = color;
 
     int exists_five = 0;
     int max_len = 0;
-    // 四个方向上的连续子数目
     for (int i = 0; i < 4; i++)
     {
         int len = count_continuous(row, col, dirs[i][0], dirs[i][1], color);
@@ -145,24 +197,26 @@ int is_legal_move(int row, int col, int color)
         if (len > max_len)
             max_len = len;
     }
-    if (exists_five) // 五连强制解除禁手
-    {
-        board[row][col] = EMPTY;
-        return 1;
-    }
     if (max_len > 5)
     {
-        board[row][col] = EMPTY;
-        return 0;
+        legal = 0;
+        goto done;
+    }
+    if (exists_five)
+    {
+        legal = 1;
+        goto done;
     }
 
-    PatternStat ps;
-    // 获得当前点的棋形
-    analyze_point(row, col, color, &ps);
-    if (ps.live_three >= 2) // 三三禁手
+    if (!skip_live_three)
     {
-        board[row][col] = EMPTY;
-        return 0;
+        PatternStat ps;
+        analyze_point(row, col, color, &ps);
+        if (ps.live_three >= 2)
+        {
+            legal = 0;
+            goto done;
+        }
     }
 
     int four_count = 0;
@@ -174,10 +228,13 @@ int is_legal_move(int row, int col, int color)
     }
     if (four_count >= 2)
     {
-        board[row][col] = EMPTY;
-        return 0;
+        legal = 0;
+        goto done;
     }
 
+done:
     board[row][col] = EMPTY;
-    return 1;
+    if (pushed)
+        legal_stack_count--;
+    return legal;
 }
