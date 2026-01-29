@@ -1,14 +1,55 @@
-#include "head.h"
+﻿#include "head.h"
 #include <stdlib.h>
 #include <time.h>
 #include <stdio.h>
 
+#define TT_MASK (TT_SIZE - 1)
+
+
+static clock_t time_deadline = 0;
+static int timeup = 0;
+static long long nodes = 0;
 typedef struct
 {
     int r;
     int c;
     int score;
 } ScoredMove;
+
+
+typedef struct
+{
+    uint64_t key;
+    int depth;
+    int flag;
+    int score;
+    int best_r;
+    int best_c;
+} TTEntry;
+
+enum
+{
+    TT_EXACT = 0,
+    TT_LOWER = 1,
+    TT_UPPER = 2
+};
+
+static TTEntry tt[TT_SIZE];
+static int tt_inited = 0;
+
+static void tt_init(void)
+{
+    if (tt_inited)
+        return;
+    for (int i = 0; i < TT_SIZE; i++)
+    {
+        tt[i].key = 0;
+        tt[i].depth = -1;
+        tt[i].best_r = -1;
+        tt[i].best_c = -1;
+    }
+    tt_inited = 1;
+}
 
 static int scored_move_cmp_desc(const void *a, const void *b)
 {
@@ -139,9 +180,18 @@ static int generate_scored_moves(int color, int radius, ScoredMove *out, int max
     return out_cnt;
 }
 
-static int negamax(int color, int depth, int alpha, int beta,
+static int minimax(int color, int depth, int alpha, int beta,
                    int last_r, int last_c, int last_color)
 {
+    nodes++;
+    if (timeup)
+        return evaluate_position(color);
+    if (clock() >= time_deadline)
+    {
+        timeup = 1;
+        return evaluate_position(color);
+    }
+
     if (last_color != EMPTY && five_check(last_r, last_c, last_color))
     {
         if (last_color == color)
@@ -150,6 +200,28 @@ static int negamax(int color, int depth, int alpha, int beta,
     }
     if (depth == 0)
         return evaluate_position(color);
+
+    int alpha_orig = alpha;
+    int beta_orig = beta;
+    int tt_best_r = -1;
+    int tt_best_c = -1;
+    TTEntry *entry = &tt[zkey & TT_MASK];
+    if (entry->depth >= 0 && entry->key == zkey)
+    {
+        tt_best_r = entry->best_r;
+        tt_best_c = entry->best_c;
+        if (entry->depth >= depth)
+        {
+            if (entry->flag == TT_EXACT)
+                return entry->score;
+            if (entry->flag == TT_LOWER && entry->score > alpha)
+                alpha = entry->score;
+            else if (entry->flag == TT_UPPER && entry->score < beta)
+                beta = entry->score;
+            if (alpha >= beta)
+                return entry->score;
+        }
+    }
 
     int radius = (move_count < 6) ? 1 : 2;
     ScoredMove moves[SIZE * SIZE];
@@ -161,22 +233,69 @@ static int negamax(int color, int depth, int alpha, int beta,
     if (cnt > limit)
         cnt = limit;
 
+    if (tt_best_r >= 0 && tt_best_c >= 0)
+    {
+        for (int i = 0; i < cnt; i++)
+        {
+            if (moves[i].r == tt_best_r && moves[i].c == tt_best_c)
+            {
+                ScoredMove tmp = moves[0];
+                moves[0] = moves[i];
+                moves[i] = tmp;
+                break;
+            }
+        }
+    }
+
     int opp = opposite_color(color);
+    int best_val = -INF_SCORE;
+    int best_r = -1;
+    int best_c = -1;
+
     for (int i = 0; i < cnt; i++)
     {
         int r = moves[i].r;
         int c = moves[i].c;
-        board[r][c] = color;
-        int val = -negamax(opp, depth - 1, -beta, -alpha, r, c, color);
-        board[r][c] = EMPTY;
+        do_move_fast(r, c, color);
+        int val = -minimax(opp, depth - 1, -beta, -alpha, r, c, color);
+        undo_move_fast(r, c, color);
 
+        if (timeup)
+            break;
+
+        if (val > best_val)
+        {
+            best_val = val;
+            best_r = r;
+            best_c = c;
+        }
         if (val > alpha)
             alpha = val;
         if (alpha >= beta)
             break;
     }
+
+    if (!timeup)
+    {
+        int flag = TT_EXACT;
+        if (alpha <= alpha_orig)
+            flag = TT_UPPER;
+        else if (alpha >= beta_orig)
+            flag = TT_LOWER;
+        if (entry->key != zkey || depth >= entry->depth)
+        {
+            entry->key = zkey;
+            entry->depth = depth;
+            entry->flag = flag;
+            entry->score = alpha;
+            entry->best_r = best_r;
+            entry->best_c = best_c;
+        }
+    }
+
     return alpha;
 }
+
 
 static int find_immediate_win(int color, int *out_r, int *out_c)
 {
@@ -188,9 +307,9 @@ static int find_immediate_win(int color, int *out_r, int *out_c)
         int c = cand[i][1];
         if (!is_legal_move(r, c, color))
             continue;
-        board[r][c] = color;
+        do_move_fast(r, c, color);
         int win = five_check(r, c, color);
-        board[r][c] = EMPTY;
+        undo_move_fast(r, c, color);
         if (win)
         {
             if (out_r)
@@ -206,6 +325,11 @@ static int find_immediate_win(int color, int *out_r, int *out_c)
 int ai_move(int color, int *out_row, int *out_col)
 {
     clock_t t0 = clock();
+    tt_init();
+    timeup = 0;
+    nodes = 0;
+    time_deadline = t0 + (clock_t)((double)AI_TIME_LIMIT_MS * CLOCKS_PER_SEC / 1000.0);
+
     int r = -1, c = -1;
     int opp = opposite_color(color);
 
@@ -219,7 +343,7 @@ int ai_move(int color, int *out_row, int *out_col)
                 *out_col = c;
             clock_t t1 = clock();
             double ms = 1000.0 * (double)(t1 - t0) / (double)CLOCKS_PER_SEC;
-            printf("[AI] time=%.2fms\n", ms);
+            printf("[AI] time=%.2fms nodes=%lld\n", ms, nodes);
             return 1;
         }
     }
@@ -234,7 +358,7 @@ int ai_move(int color, int *out_row, int *out_col)
                 *out_col = c;
             clock_t t1 = clock();
             double ms = 1000.0 * (double)(t1 - t0) / (double)CLOCKS_PER_SEC;
-            printf("[AI] time=%.2fms\n", ms);
+            printf("[AI] time=%.2fms nodes=%lld\n", ms, nodes);
             return 1;
         }
     }
@@ -244,27 +368,65 @@ int ai_move(int color, int *out_row, int *out_col)
     if (cnt <= 0)
         return 0;
 
-    int limit = width_for_depth(SEARCH_DEPTH);
-    if (cnt > limit)
-        cnt = limit;
-
     int best_r = moves[0].r;
     int best_c = moves[0].c;
     int best_score = -INF_SCORE;
 
-    for (int i = 0; i < cnt; i++)
+    int pv_r = -1;
+    int pv_c = -1;
+    int max_depth = SEARCH_DEPTH;
+
+    for (int depth = 1; depth <= max_depth; depth++)
     {
-        int rr = moves[i].r;
-        int cc = moves[i].c;
-        board[rr][cc] = color;
-        int val = -negamax(opp, SEARCH_DEPTH - 1, -INF_SCORE, INF_SCORE, rr, cc, color);
-        board[rr][cc] = EMPTY;
-        if (val > best_score)
+        int limit = width_for_depth(depth);
+        if (cnt < limit)
+            limit = cnt;
+
+        if (pv_r >= 0 && pv_c >= 0)
         {
-            best_score = val;
-            best_r = rr;
-            best_c = cc;
+            for (int i = 0; i < limit; i++)
+            {
+                if (moves[i].r == pv_r && moves[i].c == pv_c)
+                {
+                    ScoredMove tmp = moves[0];
+                    moves[0] = moves[i];
+                    moves[i] = tmp;
+                    break;
+                }
+            }
         }
+
+        int depth_best_r = moves[0].r;
+        int depth_best_c = moves[0].c;
+        int depth_best_score = -INF_SCORE;
+
+        for (int i = 0; i < limit; i++)
+        {
+            int rr = moves[i].r;
+            int cc = moves[i].c;
+            do_move_fast(rr, cc, color);
+            int val = -minimax(opp, depth - 1, -INF_SCORE, INF_SCORE, rr, cc, color);
+            undo_move_fast(rr, cc, color);
+
+            if (timeup)
+                break;
+
+            if (val > depth_best_score)
+            {
+                depth_best_score = val;
+                depth_best_r = rr;
+                depth_best_c = cc;
+            }
+        }
+
+        if (timeup)
+            break;
+
+        best_r = depth_best_r;
+        best_c = depth_best_c;
+        best_score = depth_best_score;
+        pv_r = best_r;
+        pv_c = best_c;
     }
 
     if (!place_move(best_r, best_c, color))
@@ -276,6 +438,7 @@ int ai_move(int color, int *out_row, int *out_col)
         *out_col = best_c;
     clock_t t1 = clock();
     double ms = 1000.0 * (double)(t1 - t0) / (double)CLOCKS_PER_SEC;
-    printf("[AI] time=%.2fms\n", ms);
+    printf("[AI] time=%.2fms nodes=%lld\n", ms, nodes);
+    (void)best_score;
     return 1;
 }

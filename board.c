@@ -1,9 +1,11 @@
 ﻿#include "head.h"
 #include <string.h>
+#include <stdint.h>
 
 int board[SIZE][SIZE];
 int move_history[MAX_MOVES][3];
 int move_count;
+uint64_t zkey = 0;
 
 int last_row_black = -1;
 int last_col_black = -1;
@@ -21,6 +23,47 @@ const int dirs[4][2] = {
     {1, -1},
 };
 
+static uint64_t zobrist[3][SIZE][SIZE];
+static int zobrist_inited = 0;
+
+static uint64_t splitmix64(uint64_t *state)
+{
+    uint64_t z = (*state += 0x9e3779b97f4a7c15ULL);
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+}
+
+static void init_zobrist(void)
+{
+    if (zobrist_inited)
+        return;
+    uint64_t seed = 0x1234567890abcdefULL;
+    for (int color = BLACK; color <= WHITE; color++)
+    {
+        for (int r = 0; r < SIZE; r++)
+        {
+            for (int c = 0; c < SIZE; c++)
+            {
+                zobrist[color][r][c] = splitmix64(&seed);
+            }
+        }
+    }
+    zobrist_inited = 1;
+}
+
+void do_move_fast(int row, int col, int color)
+{
+    board[row][col] = color;
+    zkey ^= zobrist[color][row][col];
+}
+
+void undo_move_fast(int row, int col, int color)
+{
+    board[row][col] = EMPTY;
+    zkey ^= zobrist[color][row][col];
+}
+
 static void record_move(int row, int col, int color)
 {
     if (move_count >= MAX_MOVES)
@@ -33,6 +76,7 @@ static void record_move(int row, int col, int color)
 
 void init_board(void)
 {
+    init_zobrist();
     memset(board, 0, sizeof(board));
     move_count = 0;
     last_row_black = -1;
@@ -41,13 +85,14 @@ void init_board(void)
     last_col_white = -1;
     last_color = EMPTY;
     turn = BLACK;
+    zkey = 0;
 }
 
 int place_move(int row, int col, int color)
 {
     if (!is_legal_move(row, col, color))
         return 0;
-    board[row][col] = color;
+    do_move_fast(row, col, color);
     if (color == BLACK)
     {
         last_row_black = row;
@@ -72,7 +117,8 @@ int undo_moves(int steps)
         move_count--;
         int r = move_history[move_count][0];
         int c = move_history[move_count][1];
-        board[r][c] = EMPTY;
+        int color = move_history[move_count][2];
+        undo_move_fast(r, c, color);
         steps--;
         undone++;
     }

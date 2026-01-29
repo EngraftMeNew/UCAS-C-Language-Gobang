@@ -36,7 +36,7 @@ int main(void)
             char color_str[16];
             while (1)
             {
-                printf("Please select your color (white or black):\n ");
+                printf("Please select your color (white or black):\n");
                 printf("Your choice:");
 
                 if (scanf("%15s", color_str) != 1)

@@ -13,6 +13,7 @@
 
 #define SEARCH_DEPTH 4
 #define BASE_WIDTH 12
+#define TT_SIZE (1 << 20)
 
 #define VALUE_FIVE 50000
 #define VALUE_LIVE_FOUR 4320
@@ -23,6 +24,8 @@
 #define VALUE_RUSH_TWO 20
 
 #define INF_SCORE 100000000
+
+#define AI_TIME_LIMIT_MS 15000
 
 #define opposite_color(color) ((color) == BLACK ? WHITE : BLACK)
 
