@@ -1,73 +1,93 @@
-#include "config.h"
-#include "head.h"
-#include <stdio.h>
+﻿#include "head.h"
 #include <string.h>
-#include <stdlib.h>
-#include <math.h>
 
-// row,col shoule be [0,15)
-int is_in_board(int row, int col)
+enum
 {
-    return (row >= 0 && row < BOARD_SIZE && col >= 0 && col < BOARD_SIZE);
+    LINE_RADIUS = 4,
+    LINE_LEN = LINE_RADIUS * 2 + 1
+};
+
+static void extract_line(int row, int col, int dx, int dy, int color, char line[LINE_LEN + 1])
+{
+    int idx = 0;
+    for (int k = -LINE_RADIUS; k <= LINE_RADIUS; k++)
+    {
+        int r = row + k * dy;
+        int c = col + k * dx;
+        char ch = '2';
+        if (is_in_board(r, c))
+        {
+            if (board[r][c] == EMPTY)
+                ch = '0';
+            else if (board[r][c] == color)
+                ch = '1';
+            else
+                ch = '2';
+        }
+        line[idx++] = ch;
+    }
+    line[idx] = '\0';
 }
 
-int g_strict_legal = 1;
-
-// 判断某个落子是否合法
-// 黑棋有五连解禁
-int is_legal_move(int row, int col, int color)
+static int count_four_patterns_in_line(const char *line, int center)
 {
-    int exists_five = 0;
-    if (!is_in_board(row, col))
-        return 0;
-    if (board[row][col] != 0)
-        return 0;
-    if (color == BLACK && !g_strict_legal)
-        return 1;
-    // 黑棋的禁手判断
-    if (color == BLACK)
+    static const char *patterns[] = {
+        "011110",
+        "211110",
+        "011112",
+        "10111",
+        "11011",
+        "11101",
+    };
+    int count = 0;
+    int n = (int)strlen(line);
+    for (int i = 0; i < (int)(sizeof(patterns) / sizeof(patterns[0])); i++)
     {
-        int max_len = 0;
-        board[row][col] = color;
-        for (int i = 0; i < 4; i++)
+        const char *p = patterns[i];
+        int m = (int)strlen(p);
+        for (int s = 0; s + m <= n; s++)
         {
-            int len = count_continuous(row, col, dirs[i][0], dirs[i][1], color);
-            if (len == 5)
+            int ok = 1;
+            for (int k = 0; k < m; k++)
             {
-                exists_five = 1;
+                if (line[s + k] != p[k])
+                {
+                    ok = 0;
+                    break;
+                }
             }
-            max_len = fmax(len, max_len);
+            if (!ok)
+                continue;
+
+            int center_in = 0;
+            for (int k = 0; k < m; k++)
+            {
+                if (p[k] == '1' && (s + k) == center)
+                {
+                    center_in = 1;
+                    break;
+                }
+            }
+            if (center_in)
+                count++;
         }
-        if (exists_five)
-        {
-            board[row][col] = 0;
-            return 1; // 有五连不禁手
-        }
-        if (max_len > 5)
-        {
-            board[row][col] = 0;
-            return 0;
-        }
-        PatternStat *stat = &ps[color][row][col];
-        analyze_point_shapes(row, col, color, stat);
-        board[row][col] = 0;
-        // 禁手判断
-        if (stat->live_four + stat->rush_four >= 2)
-            return 0; // 四四禁手
-        if (stat->live_three + stat->jump_three >= 2)
-            return 0; // 双活三禁手
     }
-    return 1;
+    return count;
+}
+
+int is_in_board(int row, int col)
+{
+    return (row >= 0 && row < SIZE && col >= 0 && col < SIZE);
 }
 
 int count_continuous(int row, int col, int dx, int dy, int color)
 {
+    int count = 0;
     int r = row;
     int c = col;
-    int cnt = 0;
     while (is_in_board(r, c) && board[r][c] == color)
     {
-        cnt++;
+        count++;
         r += dy;
         c += dx;
     }
@@ -75,28 +95,89 @@ int count_continuous(int row, int col, int dx, int dy, int color)
     c = col - dx;
     while (is_in_board(r, c) && board[r][c] == color)
     {
-        cnt++;
+        count++;
         r -= dy;
         c -= dx;
     }
-    return cnt;
+    return count;
 }
 
 int five_check(int row, int col, int color)
 {
+
     for (int i = 0; i < 4; i++)
     {
         int len = count_continuous(row, col, dirs[i][0], dirs[i][1], color);
         if (color == BLACK)
         {
-            // 黑棋不能长连
             if (len == 5)
                 return 1;
         }
-        else if (len >= 5)
-            return 1;
+        else
+        {
+            if (len >= 5)
+                return 1;
+        }
     }
     return 0;
 }
 
-// 提取出一个方向上左右各四个到Line数组，center_idx为当前子坐标
+int is_legal_move(int row, int col, int color)
+{
+    if (!is_in_board(row, col))
+        return 0;
+    if (board[row][col] != EMPTY)
+        return 0;
+    // 白棋无所谓
+    if (color != BLACK)
+        return 1;
+
+    board[row][col] = color;
+
+    int exists_five = 0;
+    int max_len = 0;
+    // 四个方向上的连续子数目
+    for (int i = 0; i < 4; i++)
+    {
+        int len = count_continuous(row, col, dirs[i][0], dirs[i][1], color);
+        if (len == 5)
+            exists_five = 1;
+        if (len > max_len)
+            max_len = len;
+    }
+    if (exists_five) // 五连强制解除禁手
+    {
+        board[row][col] = EMPTY;
+        return 1;
+    }
+    if (max_len > 5)
+    {
+        board[row][col] = EMPTY;
+        return 0;
+    }
+
+    PatternStat ps;
+    // 获得当前点的棋形
+    analyze_point(row, col, color, &ps);
+    if (ps.live_three >= 2) // 三三禁手
+    {
+        board[row][col] = EMPTY;
+        return 0;
+    }
+
+    int four_count = 0;
+    char line[LINE_LEN + 1];
+    for (int i = 0; i < 4; i++)
+    {
+        extract_line(row, col, dirs[i][0], dirs[i][1], color, line);
+        four_count += count_four_patterns_in_line(line, LINE_RADIUS);
+    }
+    if (four_count >= 2)
+    {
+        board[row][col] = EMPTY;
+        return 0;
+    }
+
+    board[row][col] = EMPTY;
+    return 1;
+}

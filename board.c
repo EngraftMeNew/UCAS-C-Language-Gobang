@@ -1,52 +1,66 @@
-#include "config.h"
-#include "head.h"
-#include <stdio.h>
+﻿#include "head.h"
+#include <string.h>
 
-int board[BOARD_SIZE][BOARD_SIZE];
-int move_history[SIZE * SIZE][3];
+int board[SIZE][SIZE];
+int move_history[MAX_MOVES][3];
 int move_count;
 
-void initBoard()
-{
-    for (int i = 0; i < BOARD_SIZE; i++)
-    {
-        for (int j = 0; j < BOARD_SIZE; j++)
-        {
-            board[i][j] = 0;
-        }
-    }
-    for (int i = 0; i < SIZE; i++)
-    {
-        for (int j = 0; j < SIZE * CHARSIZE + 1; j++)
-        {
-            Display_Board[i][j] = Display_EmptyBoard[i][j];
-        }
-    }
-    move_count = 0;
-    last_row_black = -1;
-    last_col_black = -1;
-    last_row_white = -1;
-    last_col_white = -1;
-    last_color = 0;
-    FILE *f = fopen("record.txt", "w");
-    if (f)
-        fclose(f);
-}
+int last_row_black = -1;
+int last_col_black = -1;
+int last_row_white = -1;
+int last_col_white = -1;
+int last_color = EMPTY;
 
-void record_move(int row, int col, int color)
+int turn = BLACK;
+int human_color = BLACK;
+
+const int dirs[4][2] = {
+    {1, 0},
+    {0, 1},
+    {1, 1},
+    {1, -1},
+};
+
+static void record_move(int row, int col, int color)
 {
-    if (move_count >= SIZE * SIZE)
+    if (move_count >= MAX_MOVES)
         return;
     move_history[move_count][0] = row;
     move_history[move_count][1] = col;
     move_history[move_count][2] = color;
     move_count++;
-    FILE *f = fopen("record.txt", "a");
-    if (f)
+}
+
+void init_board(void)
+{
+    memset(board, 0, sizeof(board));
+    move_count = 0;
+    last_row_black = -1;
+    last_col_black = -1;
+    last_row_white = -1;
+    last_col_white = -1;
+    last_color = EMPTY;
+    turn = BLACK;
+}
+
+int place_move(int row, int col, int color)
+{
+    if (!is_legal_move(row, col, color))
+        return 0;
+    board[row][col] = color;
+    if (color == BLACK)
     {
-        fprintf(f, "%s:%d%c\n", color == BLACK ? "black" : "white", SIZE - row, 'a' + col);
-        fclose(f);
+        last_row_black = row;
+        last_col_black = col;
     }
+    else
+    {
+        last_row_white = row;
+        last_col_white = col;
+    }
+    last_color = color;
+    record_move(row, col, color);
+    return 1;
 }
 
 int undo_moves(int steps)
@@ -57,14 +71,7 @@ int undo_moves(int steps)
         move_count--;
         int r = move_history[move_count][0];
         int c = move_history[move_count][1];
-        int color = move_history[move_count][2];
         board[r][c] = EMPTY;
-        FILE *f = fopen("record.txt", "a");
-        if (f)
-        {
-            fprintf(f, "undo:%s:%d%c\n", color == BLACK ? "black" : "white", SIZE - r, 'a' + c);
-            fclose(f);
-        }
         steps--;
         undone++;
     }
@@ -73,30 +80,30 @@ int undo_moves(int steps)
     last_col_black = -1;
     last_row_white = -1;
     last_col_white = -1;
-    last_color = 0;
-    if (move_count > 0)
+    last_color = EMPTY;
+
+    for (int i = move_count - 1; i >= 0; i--)
     {
-        last_color = move_history[move_count - 1][2];
-        for (int i = move_count - 1; i >= 0; i--)
+        int r = move_history[i][0];
+        int c = move_history[i][1];
+        int color = move_history[i][2];
+        if (color == BLACK && last_row_black < 0)
         {
-            if (move_history[i][2] == BLACK && last_row_black == -1)
-            {
-                last_row_black = move_history[i][0];
-                last_col_black = move_history[i][1];
-            }
-            if (move_history[i][2] == WHITE && last_row_white == -1)
-            {
-                last_row_white = move_history[i][0];
-                last_col_white = move_history[i][1];
-            }
-            if (last_row_black != -1 && last_row_white != -1)
-                break;
+            last_row_black = r;
+            last_col_black = c;
         }
-        turn = opposite_color(last_color);
+        if (color == WHITE && last_row_white < 0)
+        {
+            last_row_white = r;
+            last_col_white = c;
+        }
+        if (last_row_black >= 0 && last_row_white >= 0)
+            break;
     }
-    else
-    {
-        turn = BLACK;
-    }
+
+    if (move_count > 0)
+        last_color = move_history[move_count - 1][2];
+
+    turn = (last_color == EMPTY) ? BLACK : opposite_color(last_color);
     return undone;
 }

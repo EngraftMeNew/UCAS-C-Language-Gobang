@@ -3,7 +3,7 @@ CC = gcc
 CFLAGS = -g -Wall -Wextra -O2 -fexec-charset=UTF-8 -finput-charset=UTF-8
 
 BUILD_DIR = build
-SRCS = $(wildcard *.c)
+SRCS = ai.c board.c check.c display.c input.c main.c mode.c movegen.c pattern.c
 OBJS = $(SRCS:%.c=$(BUILD_DIR)/%.o)
 TARGET = gobang.exe
 
@@ -27,8 +27,7 @@ clean:
 	@if exist $(TARGET) del $(TARGET)
 	@if exist $(BUILD_DIR) rmdir /S /Q $(BUILD_DIR)
 
-# 注意：PowerShell/cmd 都能执行 chcp；加 >nul 让它不输出那句提示
-run:
+run: clean $(TARGET)
 	@powershell -NoProfile -Command "chcp 65001 *> $$null; [Console]::OutputEncoding=[Text.UTF8Encoding]::new(); [Console]::InputEncoding=[Text.UTF8Encoding]::new(); .\$(TARGET)"
 
 
