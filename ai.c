@@ -137,6 +137,7 @@ typedef struct
 static TTEntry tt_table[TT_SIZE];
 
 static uint64_t zobrist[SIZE][SIZE][3];
+static uint64_t zobrist_side_key = 0;
 static uint64_t g_zobrist_key = 0;
 static int g_zobrist_inited = 0;
 static uint64_t g_zobrist_seed = 0;
@@ -168,6 +169,12 @@ static long long g_calls_score_move = 0;
 static long long g_minimax_node_limit = 0;
 static long long g_kill_start_ns = 0;
 static long long g_kill_time_budget_ns = 0;
+static long long g_tt_probe_calls = 0;
+static long long g_tt_hits = 0;
+static long long g_tt_cut_returns = 0;
+static int g_root_log_depth = 0;
+static int g_root_log_done = 0;
+static int g_root_log_child_count = 0;
 static long long g_kill_attack_ns = 0;
 static long long g_kill_attack_calls = 0;
 static long long g_kill_attack_moves = 0;
@@ -202,6 +209,20 @@ static inline void minimax_undo(int r, int c, int color)
 {
     board[r][c] = EMPTY;
     g_zobrist_key ^= zobrist[r][c][color];
+}
+
+static inline void hash_make_move(int r, int c, int color)
+{
+    board[r][c] = color;
+    g_zobrist_key ^= zobrist[r][c][color];
+    g_zobrist_key ^= zobrist_side_key;
+}
+
+static inline void hash_unmake_move(int r, int c, int color)
+{
+    board[r][c] = EMPTY;
+    g_zobrist_key ^= zobrist[r][c][color];
+    g_zobrist_key ^= zobrist_side_key;
 }
 
 static inline int killer_bonus_at(int depth, int r, int c)
@@ -646,6 +667,7 @@ static void init_zobrist_once(void)
                 zobrist[r][c][k] = splitmix64(&g_zobrist_seed);
         }
     }
+    zobrist_side_key = splitmix64(&g_zobrist_seed);
     memset(tt_table, 0, sizeof(tt_table));
     for (int d = 0; d < MAX_PLY; d++)
     {
@@ -2318,20 +2340,28 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
     int tt_r = -1;
     int tt_c = -1;
     TTEntry *tte = &tt_table[g_zobrist_key & TT_MASK];
+    g_tt_probe_calls++;
     if (tte->key == g_zobrist_key)
     {
+        g_tt_hits++;
         tt_r = tte->best_r;
         tt_c = tte->best_c;
         if (tte->depth >= depth)
         {
             if (tte->flag == TT_EXACT)
+            {
+                g_tt_cut_returns++;
                 return tte->value;
+            }
             if (tte->flag == TT_LOWER && tte->value > alpha)
                 alpha = tte->value;
             else if (tte->flag == TT_UPPER && tte->value < beta)
                 beta = tte->value;
             if (alpha >= beta)
+            {
+                g_tt_cut_returns++;
                 return tte->value;
+            }
         }
     }
 
@@ -2412,6 +2442,13 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
         // return evaluate_position(root_color);
         return eval_for_root(color, root_color);
 
+    if (depth == root_depth && color == root_color && !g_root_log_done)
+    {
+        g_root_log_done = 1;
+        printf("[AI-ROOT] depth=%d time_budget=%dms forced=%d normal=%d total=%d root_hash=0x%016llx\n",
+               depth, MAX_THINK_MS, forced_cnt, normal_cnt, limit, (unsigned long long)g_zobrist_key);
+    }
+
     int maximizing = (color == root_color);
     int best = maximizing ? -INF_SCORE : INF_SCORE;
     int local_best_r = -1;
@@ -2422,6 +2459,8 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
         int r = top_moves[i].r;
         int c = top_moves[i].c;
 
+        uint64_t root_hash = g_zobrist_key;
+
         int prev_turn = turn;
         int prev_last_row_black = last_row_black;
         int prev_last_col_black = last_col_black;
@@ -2429,7 +2468,7 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
         int prev_last_col_white = last_col_white;
         int prev_last_color = last_color;
 
-        board[r][c] = color;
+        hash_make_move(r, c, color);
         if (color == BLACK)
         {
             last_row_black = r;
@@ -2442,6 +2481,15 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
         }
         last_color = color;
         turn = opposite_color(color);
+
+        if (depth == root_depth && color == root_color && g_root_log_child_count < 5)
+        {
+            uint64_t expected = root_hash ^ zobrist[r][c][color] ^ zobrist_side_key;
+            printf("[AI-ROOT-CHILD] %d move=%d%c hash=0x%016llx expected=0x%016llx\n",
+                   g_root_log_child_count + 1, 15 - r, (char)('a' + c),
+                   (unsigned long long)g_zobrist_key, (unsigned long long)expected);
+            g_root_log_child_count++;
+        }
 
         int val;
         int opp = opposite_color(color);
@@ -2465,7 +2513,7 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
             val = minimax_impl(opp, depth - 1, alpha, beta, root_color, root_depth, r, c, -1, -1, allow_ext, NULL);
         }
 
-        board[r][c] = EMPTY;
+        hash_unmake_move(r, c, color);
         turn = prev_turn;
         last_row_black = prev_last_row_black;
         last_col_black = prev_last_col_black;
@@ -2557,14 +2605,24 @@ int minimax(int color, int depth, int alpha, int beta, int *best_move)
     }
     init_zobrist_once();
     g_zobrist_key = compute_zobrist_key();
+    if (color == BLACK)
+        g_zobrist_key ^= zobrist_side_key;
 
     int start_depth = 6;
     if (start_depth > depth)
         start_depth = depth;
     for (int d = start_depth; d <= depth; d++)
     {
+        g_tt_probe_calls = 0;
+        g_tt_hits = 0;
+        g_tt_cut_returns = 0;
+        g_root_log_depth = d;
+        g_root_log_done = 0;
+        g_root_log_child_count = 0;
         int iter_best[2] = {-1, -1};
         int score = minimax_impl(color, d, alpha, beta, color, d, last_r, last_c, pv_r, pv_c, 1, iter_best);
+        printf("[AI-TT] depth=%d probes=%lld hits=%lld cuts=%lld\n",
+               d, g_tt_probe_calls, g_tt_hits, g_tt_cut_returns);
         if (g_timeup)
             break;
         best_score = score;
