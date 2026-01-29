@@ -683,7 +683,6 @@ static inline void tt_store(uint64_t key, int depth, int value, int flag, int be
     }
 }
 
-
 static void clear_hint_points(void)
 {
     g_hint_cnt = 0;
@@ -755,8 +754,6 @@ static inline void kill_apply(int r, int c, int color)
     g_kill_apply_ns += now_ns() - t0;
     g_kill_apply_calls++;
 }
-
-
 
 static void print_ai_profile(long long hints_ns, long long kill_ns, long long minimax_ns, long long total_ns)
 {
@@ -902,6 +899,50 @@ static int apply_move_ai_logged(int row, int col, int color, int eval_before,
     return ok;
 }
 
+static int pick_best_scored_move(int color, int last_r, int last_c, int out_move[2])
+{
+    int radius = compute_dynamic_radius(color, last_r, last_c);
+    int forced_pts[SIZE * SIZE][2];
+    int forced_cnt = collect_forced_points(color, radius, forced_pts, SIZE * SIZE);
+    int normal_pts[SIZE * SIZE][2];
+    int normal_cnt = collect_normal_points(color, radius, forced_pts, forced_cnt, normal_pts, MAX_NORMAL_MOVES);
+    int all_pts[SIZE * SIZE][2];
+    int total = 0;
+    for (int i = 0; i < forced_cnt; i++)
+        add_unique_point(all_pts, &total, forced_pts[i][0], forced_pts[i][1], SIZE * SIZE);
+    for (int i = 0; i < normal_cnt; i++)
+        add_unique_point(all_pts, &total, normal_pts[i][0], normal_pts[i][1], SIZE * SIZE);
+
+    int best_r = -1, best_c = -1;
+    int best_s = -INF_SCORE;
+    for (int i = 0; i < total; i++)
+    {
+        int r = all_pts[i][0];
+        int c = all_pts[i][1];
+        int s = score_move(r, c, color);
+        if (s <= -INF_SCORE / 2)
+            continue;
+        s += g_hint_bonus[r][c];
+        if (s > best_s)
+        {
+            best_s = s;
+            best_r = r;
+            best_c = c;
+        }
+    }
+
+    if (best_r >= 0)
+    {
+        if (out_move)
+        {
+            out_move[0] = best_r;
+            out_move[1] = best_c;
+        }
+        return 1;
+    }
+    return 0;
+}
+
 // 随机落子，大猩猩hhh，不过我觉得没啥用，应该走不到这里
 int ai_random_move(int color, int *out_row, int *out_col)
 {
@@ -968,8 +1009,55 @@ int ai_move(int color, int *out_row, int *out_col)
     {
         int r = SIZE / 2;
         int c = SIZE / 2;
-        add_hint_point(r, c, color, HINT_OPENING_BONUS);
+        int ok = apply_move_ai_logged(r, c, color, eval_before, out_row, out_col, "OPENING");
+        print_ai_profile(hints_ns, kill_ns, minimax_ns, TOCK(t_total_ns));
+        return ok;
     }
+    if (move_count == 2 && color == BLACK)
+    {
+        int center_r = SIZE / 2;
+        int center_c = SIZE / 2;
+        if (board[center_r][center_c] == BLACK && last_row_white >= 0 && last_col_white >= 0)
+        {
+            int dr = last_row_white - center_r;
+            int dc = last_col_white - center_c;
+            if (abs(dr) <= 1 && abs(dc) <= 1)
+            {
+                int avoid_r = center_r - dr;
+                int avoid_c = center_c - dc;
+                int best_r = -1, best_c = -1;
+                int best_s = -INF_SCORE;
+                for (int r = center_r - 1; r <= center_r + 1; r++)
+                {
+                    for (int c = center_c - 1; c <= center_c + 1; c++)
+                    {
+                        if (r == center_r && c == center_c)
+                            continue;
+                        if (!is_in_board(r, c))
+                            continue;
+                        if (r == avoid_r && c == avoid_c)
+                            continue;
+                        if (!is_legal_move(r, c, color))
+                            continue;
+                        int s = score_move(r, c, color);
+                        if (s > best_s)
+                        {
+                            best_s = s;
+                            best_r = r;
+                            best_c = c;
+                        }
+                    }
+                }
+                if (best_r >= 0)
+                {
+                    int ok = apply_move_ai_logged(best_r, best_c, color, eval_before, out_row, out_col, "OPENING2");
+                    print_ai_profile(hints_ns, kill_ns, minimax_ns, TOCK(t_total_ns));
+                    return ok;
+                }
+            }
+        }
+    }
+
     if (move_count == 1 && color == WHITE)
     {
         int best_r = -1, best_c = -1;
@@ -1109,16 +1197,30 @@ int ai_move(int color, int *out_row, int *out_col)
     minimax(color, search_depth, -INF_SCORE, INF_SCORE, best);
     minimax_ns = TOCK(t_minimax_ns);
     g_last_minimax_ns = minimax_ns;
-    g_strict_legal = prev_strict;
     root_kill_checked = 0;
     g_enable_diversity = saved_diversity;
+    if (color == BLACK)
+        g_strict_legal = 0;
     int best_valid = (best[0] >= 0 && best[1] >= 0 && is_legal_move(best[0], best[1], color));
+    if (!best_valid)
+    {
+        int scored_best[2] = {-1, -1};
+        if (pick_best_scored_move(color, last_r, last_c, scored_best))
+        {
+            best[0] = scored_best[0];
+            best[1] = scored_best[1];
+            best_valid = 1;
+        }
+    }
     if (best_valid)
     {
-        int ok = apply_move_ai_logged(best[0], best[1], color, eval_before, out_row, out_col, "MINIMAX");
+        const char *stage = (g_nodes_minimax > 0) ? "MINIMAX" : "SCORE";
+        int ok = apply_move_ai_logged(best[0], best[1], color, eval_before, out_row, out_col, stage);
+        g_strict_legal = prev_strict;
         print_ai_profile(hints_ns, kill_ns, minimax_ns, TOCK(t_total_ns));
         return ok;
     }
+    g_strict_legal = prev_strict;
 
     int allow_fallback = g_timeup || !best_valid;
 
@@ -1514,14 +1616,14 @@ static int collect_forced_points(int color, int radius, int out[][2], int max_ou
         int fork_opp = fork_strength_for_move(r, c, opp, &info_opp);
         int fork_self = fork_strength_for_move(r, c, color, &info_self);
 
-    int opp_strong = (fork_opp >= FORK_BLOCK_THRESHOLD || info_opp.win_count >= 1 ||
-                      info_opp.live_four > 0 || info_opp.rush_four > 0 ||
-                      info_opp.three_count >= 2 || (info_opp.rush_four > 0 && info_opp.three_count > 0) ||
-                      (info_opp.live_four > 0 && info_opp.three_count > 0) || info_opp.rush_four >= 2);
-    int self_strong = (fork_self >= FORK_STRONG_THRESHOLD || info_self.win_count >= 1 ||
-                       info_self.live_four > 0 || info_self.rush_four > 0 ||
-                       info_self.three_count >= 2 || (info_self.rush_four > 0 && info_self.three_count > 0) ||
-                       (info_self.live_four > 0 && info_self.three_count > 0) || info_self.rush_four >= 2);
+        int opp_strong = (fork_opp >= FORK_BLOCK_THRESHOLD || info_opp.win_count >= 1 ||
+                          info_opp.live_four > 0 || info_opp.rush_four > 0 ||
+                          info_opp.three_count >= 2 || (info_opp.rush_four > 0 && info_opp.three_count > 0) ||
+                          (info_opp.live_four > 0 && info_opp.three_count > 0) || info_opp.rush_four >= 2);
+        int self_strong = (fork_self >= FORK_STRONG_THRESHOLD || info_self.win_count >= 1 ||
+                           info_self.live_four > 0 || info_self.rush_four > 0 ||
+                           info_self.three_count >= 2 || (info_self.rush_four > 0 && info_self.three_count > 0) ||
+                           (info_self.live_four > 0 && info_self.three_count > 0) || info_self.rush_four >= 2);
 
         if (opp_strong || self_strong)
             add_unique_point(out, &count, r, c, max_out);
@@ -1713,6 +1815,15 @@ int score_move(int r, int c, int color)
                 (ps2.rush_four > 0 && def_three > 0))
             {
                 def_urgent = 1;
+            }
+            if (!def_urgent &&
+                ps2.live_four == 0 && ps2.rush_four == 0 &&
+                ps2.live_three == 0 && ps2.jump_three == 0 &&
+                ps2.sleep_three > 0 && dinfo.win_count == 0)
+            {
+                int reduced = ps2.sleep_three * 500 + ps2.live_two * 200 + ps2.sleep_two * 100;
+                if (reduced < defense)
+                    defense = reduced;
             }
         }
     }
