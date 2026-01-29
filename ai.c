@@ -66,11 +66,13 @@ static const int FORK_STRONG_THRESHOLD = 200000;   // 强fork阈值：超过它�
 static const int FORK_BLOCK_THRESHOLD = 160000;    // 必须防的fork：对手若能走出超过这个阈值的 fork，要优先去堵。
 static const int FORK_WEAK_THRESHOLD = 80000;      // 弱fork
 static const int HINT_FORCE_BONUS = 50000;
+static const int HINT_STRONG_FORCE_BONUS = 120000;
 static const int HINT_AGGR_BONUS = 30000;
 static const int HINT_BLOCK_BONUS = 20000;
 static const int HINT_OPENING_BONUS = 80000;
 static const int KILL_TIME_BUDGET_MS = 600;
-static const long long KILL_NODE_BUDGET = 50000;
+static const long long KILL_NODE_BUDGET = 5000;
+static const long long MINIMAX_NODE_BUDGET = 50000;
 static const int MAX_THINK_MS = 30000;
 static const int TIME_CHECK_INTERVAL = 2048;
 // Use macros for compile-time array sizes.
@@ -160,6 +162,7 @@ static long long g_kill_node_limit = 120000;
 static int g_skip_kill = 0;
 static long long g_calls_evaluate_position = 0;
 static long long g_calls_score_move = 0;
+static long long g_minimax_node_limit = 0;
 static long long g_kill_start_ns = 0;
 static long long g_kill_time_budget_ns = 0;
 static long long g_kill_attack_ns = 0;
@@ -279,16 +282,12 @@ static int compute_kill_depth(int last_r, int last_c)
 // 动态调整深度
 static int compute_search_depth(int last_r, int last_c)
 {
+    int base = AI_SEARCH_DEPTH;
+    if (base < 9)
+        base = 9;
     if (!has_urgent_threat(last_r, last_c))
-    {
-        if (move_count < 6)
-            return 2;
-        if (move_count < 12)
-            return 3;
-    }
-    if (move_count < 12)
-        return 3;
-    return AI_SEARCH_DEPTH;
+        return base;
+    return base;
 }
 
 // 强制进攻手
@@ -427,34 +426,6 @@ static int has_strong_followup(int r, int c, int color)
                 return 1;
         }
     }
-    return 0;
-}
-
-static int is_strong_forcing_move(int r, int c, int color)
-{
-    if (!is_in_board(r, c))
-        return 0;
-    if (board[r][c] != EMPTY)
-        return 0;
-    if (!is_legal_move(r, c, color))
-        return 0;
-
-    board[r][c] = color;
-    PatternStat ps;
-    memset(&ps, 0, sizeof(PatternStat));
-    analyze_point_shapes(r, c, color, &ps);
-    int fork = fork_strength_after_move(r, c, color, &ps, NULL);
-    int three_cnt = ps.live_three + ps.jump_three;
-    int strong_three = (three_cnt > 0) ? has_strong_followup(r, c, color) : 0;
-    int double_three = (three_cnt >= 2);
-    board[r][c] = EMPTY;
-
-    if (ps.live_four > 0 || ps.rush_four > 0)
-        return 1;
-    if (fork >= FORK_STRONG_THRESHOLD)
-        return 1;
-    if (double_three || strong_three)
-        return 1;
     return 0;
 }
 
@@ -982,6 +953,7 @@ int ai_move(int color, int *out_row, int *out_col)
     g_nodes_minimax = 0;
     g_calls_evaluate_position = 0;
     g_calls_score_move = 0;
+    g_minimax_node_limit = MINIMAX_NODE_BUDGET;
     clear_hint_points();
     g_last_threat_signal = 0;
     g_last_kill_limit = 0;
@@ -1053,11 +1025,7 @@ int ai_move(int color, int *out_row, int *out_col)
     int opp_live4_cnt = collect_immediate_live_four(opp, NULL, 1);
     int opp_rush4_cnt = collect_immediate_rush_four(opp, NULL, 1);
     if (self_live4_cnt > 0)
-    {
-        int ok = apply_move_ai_logged(self_live4[0][0], self_live4[0][1], color, eval_before, out_row, out_col, "LIVE4");
-        print_ai_profile(hints_ns, kill_ns, minimax_ns, TOCK(t_total_ns));
-        return ok;
-    }
+        add_hint_point(self_live4[0][0], self_live4[0][1], color, HINT_STRONG_FORCE_BONUS);
 
     TICK(t_hints_ns);
     int forcing_move[2];
@@ -1066,7 +1034,7 @@ int ai_move(int color, int *out_row, int *out_col)
     if (has_forcing)
     {
         add_hint_point(forcing_move[0], forcing_move[1], color, HINT_FORCE_BONUS);
-        forcing_strong = is_strong_forcing_move(forcing_move[0], forcing_move[1], color);
+        forcing_strong = 1;
     }
 
     int aggressive_move[2];
@@ -1138,18 +1106,21 @@ int ai_move(int color, int *out_row, int *out_col)
     if (color == BLACK)
         g_strict_legal = 0;
     TICK(t_minimax_ns);
-    int score = minimax(color, search_depth, -INF_SCORE, INF_SCORE, best);
+    minimax(color, search_depth, -INF_SCORE, INF_SCORE, best);
     minimax_ns = TOCK(t_minimax_ns);
     g_last_minimax_ns = minimax_ns;
     g_strict_legal = prev_strict;
     root_kill_checked = 0;
     g_enable_diversity = saved_diversity;
-    if (score > -INF_SCORE / 2 && is_legal_move(best[0], best[1], color))
+    int best_valid = (best[0] >= 0 && best[1] >= 0 && is_legal_move(best[0], best[1], color));
+    if (best_valid)
     {
         int ok = apply_move_ai_logged(best[0], best[1], color, eval_before, out_row, out_col, "MINIMAX");
         print_ai_profile(hints_ns, kill_ns, minimax_ns, TOCK(t_total_ns));
         return ok;
     }
+
+    int allow_fallback = g_timeup || !best_valid;
 
     int radius = compute_dynamic_radius(color, last_r, last_c);
     int forced_pts[SIZE * SIZE][2];
@@ -1181,27 +1152,46 @@ int ai_move(int color, int *out_row, int *out_col)
         }
     }
 
-    if (fb_r >= 0)
+    if (allow_fallback && fb_r >= 0)
     {
         int ok = apply_move_ai_logged(fb_r, fb_c, color, eval_before, out_row, out_col, "FALLBACK");
         print_ai_profile(hints_ns, kill_ns, minimax_ns, TOCK(t_total_ns));
         return ok;
     }
 
-    int ok = ai_random_move(color, out_row, out_col);
-    if (ok)
+    if (allow_fallback)
     {
-        int r = (color == BLACK) ? last_row_black : last_row_white;
-        int c = (color == BLACK) ? last_col_black : last_col_white;
-        update_ai_state_after_move(color, r, c, eval_before);
-        printf("[AI] stage=%s kill_nodes=%lld minimax_nodes=%lld kill_limit=%lld threat=%d move=%d%c\n",
-               "FALLBACK", g_nodes_kill, g_nodes_minimax,
-               g_last_kill_limit, g_last_threat_signal,
-               15 - r, (char)('a' + c));
+        int ok = ai_random_move(color, out_row, out_col);
+        if (ok)
+        {
+            int r = (color == BLACK) ? last_row_black : last_row_white;
+            int c = (color == BLACK) ? last_col_black : last_col_white;
+            update_ai_state_after_move(color, r, c, eval_before);
+            printf("[AI] stage=%s kill_nodes=%lld minimax_nodes=%lld kill_limit=%lld threat=%d move=%d%c\n",
+                   "FALLBACK", g_nodes_kill, g_nodes_minimax,
+                   g_last_kill_limit, g_last_threat_signal,
+                   15 - r, (char)('a' + c));
+        }
+        clear_hint_points();
+        print_ai_profile(hints_ns, kill_ns, minimax_ns, TOCK(t_total_ns));
+        return ok;
     }
+
+    for (int r = 0; r < SIZE; r++)
+    {
+        for (int c = 0; c < SIZE; c++)
+        {
+            if (!is_legal_move(r, c, color))
+                continue;
+            int ok = apply_move_ai_logged(r, c, color, eval_before, out_row, out_col, "FALLBACK_LAST");
+            print_ai_profile(hints_ns, kill_ns, minimax_ns, TOCK(t_total_ns));
+            return ok;
+        }
+    }
+
     clear_hint_points();
     print_ai_profile(hints_ns, kill_ns, minimax_ns, TOCK(t_total_ns));
-    return ok;
+    return 0;
 }
 
 // Player vs AI loop
@@ -1407,6 +1397,8 @@ static int fork_strength_after_move(int r, int c, int color, const PatternStat *
         fork += FORK_DOUBLE_FOUR_BONUS;
     if (ps->rush_four > 0 && three_cnt > 0)
         fork += FORK_FOUR_THREE_BONUS;
+    if (ps->live_four > 0 && three_cnt > 0)
+        fork += FORK_FOUR_THREE_BONUS;
     if (three_cnt >= 2)
         fork += FORK_DOUBLE_THREE_BONUS;
 
@@ -1522,12 +1514,14 @@ static int collect_forced_points(int color, int radius, int out[][2], int max_ou
         int fork_opp = fork_strength_for_move(r, c, opp, &info_opp);
         int fork_self = fork_strength_for_move(r, c, color, &info_self);
 
-        int opp_strong = (fork_opp >= FORK_BLOCK_THRESHOLD || info_opp.win_count >= 1 ||
-                          info_opp.live_four > 0 || info_opp.rush_four > 0 ||
-                          info_opp.three_count >= 2 || (info_opp.rush_four > 0 && info_opp.three_count > 0));
-        int self_strong = (fork_self >= FORK_STRONG_THRESHOLD || info_self.win_count >= 1 ||
-                           info_self.live_four > 0 || info_self.rush_four > 0 ||
-                           info_self.three_count >= 2 || (info_self.rush_four > 0 && info_self.three_count > 0));
+    int opp_strong = (fork_opp >= FORK_BLOCK_THRESHOLD || info_opp.win_count >= 1 ||
+                      info_opp.live_four > 0 || info_opp.rush_four > 0 ||
+                      info_opp.three_count >= 2 || (info_opp.rush_four > 0 && info_opp.three_count > 0) ||
+                      (info_opp.live_four > 0 && info_opp.three_count > 0) || info_opp.rush_four >= 2);
+    int self_strong = (fork_self >= FORK_STRONG_THRESHOLD || info_self.win_count >= 1 ||
+                       info_self.live_four > 0 || info_self.rush_four > 0 ||
+                       info_self.three_count >= 2 || (info_self.rush_four > 0 && info_self.three_count > 0) ||
+                       (info_self.live_four > 0 && info_self.three_count > 0) || info_self.rush_four >= 2);
 
         if (opp_strong || self_strong)
             add_unique_point(out, &count, r, c, max_out);
@@ -1700,6 +1694,20 @@ int score_move(int r, int c, int color)
         else
         {
             int def_three = ps2.live_three + ps2.jump_three;
+            int fork_threat = 0;
+            if ((dinfo.live_four > 0 && def_three > 0) ||
+                (dinfo.rush_four > 0 && def_three > 0) ||
+                (dinfo.rush_four >= 2) ||
+                (def_three >= 2))
+                fork_threat = 1;
+            if (fork_threat)
+            {
+                if (defense < 600000)
+                    defense = 600000;
+                if (def_fork < FORK_DOUBLE_THREE_BONUS)
+                    def_fork = FORK_DOUBLE_THREE_BONUS;
+                def_urgent = 1;
+            }
             if (ps2.live_four > 0 || ps2.rush_four > 0 ||
                 def_fork >= FORK_BLOCK_THRESHOLD || def_three >= 2 ||
                 (ps2.rush_four > 0 && def_three > 0))
@@ -2134,6 +2142,11 @@ static int minimax_impl(int color, int depth, int alpha, int beta, int root_colo
                         int last_r, int last_c, int pv_r, int pv_c, int allow_ext, int *best_move)
 {
     g_nodes_minimax++;
+    if (g_minimax_node_limit > 0 && g_nodes_minimax >= g_minimax_node_limit)
+    {
+        g_timeup = 1;
+        return eval_for_root(color, root_color);
+    }
     if (g_timeup)
         return eval_for_root(color, root_color);
     if ((g_nodes_minimax & (TIME_CHECK_INTERVAL - 1)) == 0)
@@ -2406,7 +2419,10 @@ int minimax(int color, int depth, int alpha, int beta, int *best_move)
     init_zobrist_once();
     g_zobrist_key = compute_zobrist_key();
 
-    for (int d = 1; d <= depth; d++)
+    int start_depth = 6;
+    if (start_depth > depth)
+        start_depth = depth;
+    for (int d = start_depth; d <= depth; d++)
     {
         int iter_best[2] = {-1, -1};
         int score = minimax_impl(color, d, alpha, beta, color, d, last_r, last_c, pv_r, pv_c, 1, iter_best);
