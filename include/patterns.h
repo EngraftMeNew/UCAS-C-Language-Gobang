@@ -12,9 +12,12 @@ static inline unsigned shape_at(const Board *board, int index, Cell color)
     return (uint16_t)(board->shapes[index] >> (color == CELL_BLACK ? 0 : 16));
 }
 
+void nearby_empty(const Board *board, uint64_t mask[4]);
+int pattern_priority(unsigned shape);
+unsigned line_completions(uint16_t window, Cell color);
 void patterns_init(Board *board);
 void patterns_update(Board *board, int index, Cell old, Cell cell);
-/* 搜索试走不更新仅供展示和诊断使用的线路统计，必须原路撤子。 */
+/* 试走跳过 near 计数与线路统计，搜索用 nearby_empty 取候选，必须原路撤子。 */
 void search_set(Board *board, int row, int col, Cell cell);
 
 #endif

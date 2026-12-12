@@ -33,12 +33,13 @@ typedef struct
 {
     Cell cells[GOBANG_SIZE][GOBANG_SIZE];
     unsigned char near[GOBANG_SIZE][GOBANG_SIZE];
+    unsigned char empty_count;
     uint64_t stones[2][4];
     uint64_t win_mask[2][4];
     unsigned short win_count[2];
     uint16_t windows[GOBANG_CELLS][4];
     uint32_t shapes[GOBANG_CELLS];
-    int potential[2];
+    int potential[2];  /* 分别为轮到黑棋、白棋时的局面分 */
     uint64_t four_mask[2][4], fork_mask[2][4];
     BoardLineStat line_stats[2][GOBANG_MAX_LINES];
     int64_t line_score[2];

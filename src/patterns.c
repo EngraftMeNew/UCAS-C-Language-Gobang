@@ -10,8 +10,16 @@ typedef struct
     uint8_t index, direction, shift;
 } Link;
 
-static int values[65536];
+typedef struct
+{
+    int attack, defense;
+} Value;
+
+static Value values[65536];
+static int priorities[65536];
+static uint64_t neighbors[GOBANG_CELLS][4];
 static uint32_t shapes[1 << 16];
+static uint16_t completions[2][1 << 16];
 static uint16_t walls[GOBANG_CELLS][4];
 static Link affected[GOBANG_CELLS][32];
 static int link_count[GOBANG_CELLS];
@@ -19,7 +27,7 @@ static pthread_once_t once = PTHREAD_ONCE_INIT;
 
 /* 统计包含新子的五格窗口，按空点去重。两端开放的四格段
  * 还可区分活三、跳三和可发展成活三的二。 */
-static unsigned classify(unsigned own, unsigned blocked)
+static unsigned classify(unsigned own, unsigned blocked, uint16_t *points)
 {
     unsigned wins = 0, threes = 0, previous = 0, weak = 0;
     for (int start = 0; start < 5; start++)
@@ -54,21 +62,84 @@ static unsigned classify(unsigned own, unsigned blocked)
         if (n == 2 && weak < 2)
             weak = 2;
     }
+    *points = (uint16_t)wins;
     if (wins || threes)
         return SHAPE_FOUR * __builtin_popcount(wins) + SHAPE_THREE * threes;
     return weak;
+}
+
+unsigned line_completions(uint16_t window, Cell color)
+{
+    return completions[color == CELL_WHITE][window];
+}
+
+static int priority(unsigned shape)
+{
+    int weak = shape % SHAPE_THREE;
+    int threes = shape % SHAPE_FOUR / SHAPE_THREE;
+    int fours = shape / SHAPE_FOUR;
+    int score = weak * weak * 30 + threes * 10000;
+    if (fours >= 2)
+        score += 2000000;
+    else if (fours)
+        score += threes ? 600000 : 50000;
+    else if (threes >= 2)
+        score += 150000;
+    return score;
+}
+
+/* 两项分别表示此方先走时的进攻价值、对方先走时的防守价值。
+ * 权重根据自对弈局面校准。双胜点在搜索里按实际合法性判定。 */
+static Value potential(unsigned shape)
+{
+    static const int quiet[SHAPE_THREE] = {
+        0, 1, 5, 22, 48, 94, 145, 175, 210, 250, 295, 340, 390, 435, 480, 525
+    };
+    int weak = shape % SHAPE_THREE;
+    int threes = shape % SHAPE_FOUR / SHAPE_THREE;
+    int fours = shape % SHAPE_FIVE / SHAPE_FOUR;
+    if (fours >= 2)
+        return (Value){0, 0};
+    if (fours && threes)
+        return (Value){1250, 700};
+    if (fours)
+        return weak >= 2 ? (Value){520, 370} : (Value){185, 145};
+    if (threes >= 2)
+        return (Value){680, 180};
+    if (threes)
+        return weak >= 2 ? (Value){350 + 20 * weak, 135 + 10 * weak} : (Value){105, 64};
+    return (Value){quiet[weak], quiet[weak] * 3 / 4};
+}
+
+int pattern_priority(unsigned shape)
+{
+    return priorities[shape];
+}
+
+/* 只在生成候选时合并棋子周围两格的范围，试走无需更新邻居计数。 */
+void nearby_empty(const Board *board, uint64_t mask[4])
+{
+    uint64_t all[4];
+    for (int w = 0; w < 4; w++)
+        all[w] = board->stones[0][w] | board->stones[1][w];
+    memset(mask, 0, sizeof all);
+    for (int w = 0; w < 4; w++)
+        for (uint64_t bits = all[w]; bits; bits &= bits - 1)
+        {
+            int i = 64 * w + __builtin_ctzll(bits);
+            for (int k = 0; k < 4; k++)
+                mask[k] |= neighbors[i][k];
+        }
+    for (int w = 0; w < 4; w++)
+        mask[w] &= ~all[w];
 }
 
 static void build_patterns(void)
 {
     for (unsigned code = 0; code < 65536; code++)
     {
-        int weak = code % SHAPE_THREE;
-        int threes = code % SHAPE_FOUR / SHAPE_THREE;
-        int fours = code % SHAPE_FIVE / SHAPE_FOUR;
-        values[code] = weak * (weak + 2) + threes * (85 + 10 * weak)
-                     + (fours ? 500 : 0) + (fours >= 2 ? 2500 : 0)
-                     + (fours && threes ? 900 : 0);
+        priorities[code] = priority(code);
+        values[code] = potential(code);
 
         unsigned black = 0, white = 0;
         for (int k = 0; k < 8; k++)
@@ -78,9 +149,19 @@ static void build_patterns(void)
             if (value & 1) black |= bit;
             if (value & 2) white |= bit;
         }
-        shapes[code] = classify(black | 16u, white)
-                     | (classify(white | 16u, black) << 16);
+        shapes[code] = classify(black | 16u, white, &completions[0][code])
+                     | (classify(white | 16u, black, &completions[1][code]) << 16);
     }
+
+    for (int i = 0; i < GOBANG_CELLS; i++)
+        for (int dr = -2; dr <= 2; dr++)
+            for (int dc = -2; dc <= 2; dc++)
+            {
+                int r = i / GOBANG_SIZE + dr, c = i % GOBANG_SIZE + dc;
+                int j = r * GOBANG_SIZE + c;
+                if (board_in_bounds(r, c))
+                    neighbors[i][j / 64] |= 1ULL << (j % 64);
+            }
 
     for (int i = 0; i < GOBANG_CELLS; i++)
         for (int d = 0; d < 4; d++)
@@ -122,8 +203,10 @@ static void update_masks(Board *board, int i, int color, uint16_t old, uint16_t 
 
 static void update_point(Board *board, int i, uint32_t before, uint32_t after)
 {
-    board->potential[0] += values[(uint16_t)after] - values[(uint16_t)before];
-    board->potential[1] += values[after >> 16] - values[before >> 16];
+    Value b0 = values[(uint16_t)before], b1 = values[(uint16_t)after];
+    Value w0 = values[before >> 16], w1 = values[after >> 16];
+    board->potential[0] += b1.attack - b0.attack - w1.defense + w0.defense;
+    board->potential[1] += w1.attack - w0.attack - b1.defense + b0.defense;
     if ((before | after) & 0xff00ff00u)
     {
         update_masks(board, i, 0, before, after);

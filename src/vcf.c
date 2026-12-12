@@ -96,7 +96,7 @@ static int vcf_node(Board *board, Cell side, int depth, Move *best)
 
 /* Give the main search the legal replies that survive the opponent's VCF.
  * An unfinished proof leaves the move in contention. */
-int collect_root_moves(Board *board, Cell side, int soft_ms, ScoredMove *moves)
+int collect_root_moves(Board *board, Cell side, int soft_ms, ScoredMove moves[GOBANG_CELLS])
 {
     Cell opponent = opposite_color(side);
     Move attack = {-1, -1};
@@ -114,17 +114,19 @@ int collect_root_moves(Board *board, Cell side, int soft_ms, ScoredMove *moves)
         if (!threatened && soft_ms >= 500)
         {
             use_vct = 1;
-            threatened = vct_search(board, opponent, 5, vcf_deadline_ms, &attack) == 1;
+            threatened = vct_search(board, opponent, 7, vcf_deadline_ms, &attack) == 1;
         }
     }
 
     /* Include a direct block even when it ranks below the normal cutoff. */
     Move preferred = threatened ? attack : (Move){-1, -1};
-    int count = collect_quiet(board, side, preferred, moves, AI_ROOT_CANDIDATES, AI_ROOT_DEEP);
+    int count = collect_evasions(board, side, preferred, moves);
+    if (count <= 0)
+        count = collect_quiet(board, side, preferred, moves, AI_ROOT_CANDIDATES, AI_ROOT_DEEP);
     if (!threatened || count < 2)
         return count;
 
-    ScoredMove replies[AI_ROOT_CANDIDATES];
+    ScoredMove replies[GOBANG_CELLS];
     int kept = 0;
     for (int i = 0; i < count; i++)
     {
@@ -142,7 +144,7 @@ int collect_root_moves(Board *board, Cell side, int soft_ms, ScoredMove *moves)
         search_set(board, move.row, move.col, side);
         int losing = vcf_node(board, opponent, 8, &ignored);
         if (losing == 0 && use_vct)
-            losing = vct_search(board, opponent, 5, vcf_deadline_ms, &ignored);
+            losing = vct_search(board, opponent, 7, vcf_deadline_ms, &ignored);
         search_set(board, move.row, move.col, CELL_EMPTY);
         if (losing != 1)
             replies[kept++] = moves[i];

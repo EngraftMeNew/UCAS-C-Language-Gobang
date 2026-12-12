@@ -107,7 +107,8 @@ void scan_threats(const Board *board, Cell side, ThreatInfo *info);
 int collect_quiet(const Board *board, Cell side, Move preferred,
                   ScoredMove *out, int limit, int deep);
 int find_winning_points(const Board *board, Cell color, Move *first);
-int has_winning_fork(Board *board, Cell side, Move *move);
+int fork_targets(const Board *board, int index, Cell side, int targets[2]);
+int has_winning_fork(const Board *board, Cell side, Move *move);
 
 /* search.c */
 int negamax(Board *board, Cell side, int depth, int alpha, int beta,
@@ -119,13 +120,15 @@ int root_search_subset(Board *board, Cell side,
                        Move *best_move, int *best_score);
 
 /* vcf.c */
-int collect_root_moves(Board *board, Cell side, int soft_ms, ScoredMove *moves);
+int collect_root_moves(Board *board, Cell side, int soft_ms, ScoredMove moves[GOBANG_CELLS]);
 int vcf_search(Board *board, Cell side, int budget, Move *move);
 
 /* vct.c */
 int vct_search(Board *board, Cell side, int max_depth, double deadline, Move *move);
 
 /* defense.c */
+/* 无可收窄的双胜点威胁返回 -1，否则写出所有可能的防守和反冲。 */
+int collect_evasions(const Board *board, Cell side, Move preferred, ScoredMove moves[GOBANG_CELLS]);
 int try_extended_defense(Board *board, Cell side, Move *defense);
 
 /* parallel.c */

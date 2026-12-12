@@ -59,28 +59,64 @@ void scan_threats(const Board *board, Cell side, ThreatInfo *info)
     }
 }
 
-/* 在双方均无直接胜点时调用。连珠黑棋必须实际试走，
- * 排除四四禁手和只能以长连完成的假活四。 */
-int has_winning_fork(Board *board, Cell side, Move *move)
+static int black_at(const Board *board, int row, int col)
+{
+    return board_in_bounds(row, col) && board_get(board, row, col) == CELL_BLACK;
+}
+
+/* 调用前已排除直接成五。黑棋合法的双胜点必属同一组活四，故两端
+ * 相距五格。两端再向外一格可能超出九格窗口，要另查长连。 */
+int fork_targets(const Board *board, int index, Cell side, int targets[2])
+{
+    int exact = side == CELL_BLACK && active_rules == RULE_RENJU;
+    unsigned shape = shape_at(board, index, side);
+    if (shape >= SHAPE_FIVE)
+        return 0;
+    int n = 0;
+    for (int d = 0; d < 4; d++)
+    {
+        unsigned wins = line_completions(board->windows[index][d], side);
+        if (!wins)
+            continue;
+        int dr = DIRECTIONS[d][0], dc = DIRECTIONS[d][1];
+        if (exact)
+        {
+            unsigned open = wins & (wins >> 5);
+            if (!open)
+                continue;
+            int r = index / GOBANG_SIZE, c = index % GOBANG_SIZE;
+            int start = __builtin_ctz(open) - 4;
+            if (black_at(board, r + (start-1)*dr, c + (start-1)*dc) ||
+                black_at(board, r + (start+6)*dr, c + (start+6)*dc))
+                continue;
+            if ((shape >= 3 * SHAPE_FOUR || shape % SHAPE_FOUR >= 2 * SHAPE_THREE) &&
+                rules_forbidden_type(board, r, c))
+                return 0;
+            wins = open | (open << 5);
+        }
+        for (; wins; wins &= wins - 1)
+        {
+            int offset = __builtin_ctz(wins) - 4;
+            targets[n++] = index + offset * (dr * GOBANG_SIZE + dc);
+            if (n == 2)
+                return 1;
+        }
+    }
+    return 0;
+}
+
+int has_winning_fork(const Board *board, Cell side, Move *move)
 {
     const uint64_t *mask = board->fork_mask[color_index(side)];
     for (int w = 0; w < 4; w++)
         for (uint64_t bits = mask[w]; bits; bits &= bits - 1)
         {
             int i = 64 * w + __builtin_ctzll(bits);
-            int r = i / GOBANG_SIZE, c = i % GOBANG_SIZE;
-            if (side == CELL_BLACK && active_rules == RULE_RENJU)
-            {
-                if (rules_forbidden_type_rule(board, r, c, active_rules))
-                    continue;
-                Move ignored;
-                search_set(board, r, c, side);
-                int wins = find_winning_points(board, side, &ignored);
-                search_set(board, r, c, CELL_EMPTY);
-                if (wins < 2)
-                    continue;
-            }
-            *move = (Move){r, c};
+            int targets[2];
+            if (side == CELL_BLACK && active_rules == RULE_RENJU &&
+                !fork_targets(board, i, side, targets))
+                continue;
+            *move = (Move){i / GOBANG_SIZE, i % GOBANG_SIZE};
             return 1;
         }
     return 0;
@@ -95,12 +131,13 @@ int collect_quiet(const Board *board, Cell side, Move preferred,
     int count = 0;
     if (time_is_up())
         return 0;
-    for (int row = 0; row < GOBANG_SIZE; row++)
-        for (int col = 0; col < GOBANG_SIZE; col++)
+    uint64_t mask[4];
+    nearby_empty(board, mask);
+    for (int w = 0; w < 4; w++)
+        for (uint64_t bits = mask[w]; bits; bits &= bits - 1)
         {
-            if (!board_is_empty(board, row, col) || !board_has_neighbor(board, row, col))
-                continue;
-
+            int i = 64 * w + __builtin_ctzll(bits);
+            int row = i / GOBANG_SIZE, col = i % GOBANG_SIZE;
             Move move = {row, col};
             int hint = row == preferred.row && col == preferred.col;
             int attack = deep ? point_score_deep(board, row, col, side)

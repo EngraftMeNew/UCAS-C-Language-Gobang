@@ -3,6 +3,7 @@
 
 /* 强制封堵不消耗常规深度，限制额外延伸以控制连续反冲。 */
 #define FORCED_PLY_LIMIT (AI_MAX_DEPTH + 12)
+#define DEFENSE_EXTENSION 6
 
 int negamax(Board *board, Cell side, int depth, int alpha, int beta,
             Move last_move, Cell last_color, int ply, uint64_t hash)
@@ -15,16 +16,22 @@ int negamax(Board *board, Cell side, int depth, int alpha, int beta,
         return -(AI_WIN_SCORE - ply);
     }
 
-    if (should_stop())
-    {
+    if (should_stop() || board_is_full(board))
         return 0;
-    }
+
+    /* 成五或因无合法着而负，最快都在本方下一手。 */
+    if (alpha >= AI_WIN_SCORE - ply - 1)
+        return alpha;
+    if (beta <= -AI_WIN_SCORE + ply + 1)
+        return beta;
 
     uint64_t key = hash ^ zobrist_side[color_index(side)];
     Move tt_move;
     int tt_value = 0;
 
-    if (tt_probe(key, depth, alpha, beta, &tt_move, &tt_value))
+    /* 叶节点允许有限次活四防守，负深度同样区分置换表层次。 */
+    int tt_depth = depth + DEFENSE_EXTENSION;
+    if (tt_probe(key, tt_depth, alpha, beta, &tt_move, &tt_value))
     {
         return tt_value;
     }
@@ -34,14 +41,14 @@ int negamax(Board *board, Cell side, int depth, int alpha, int beta,
 
     if (threats.own_wins)
     {
-        return AI_WIN_SCORE - ply;
+        return AI_WIN_SCORE - ply - 1;
     }
 
     if (threats.opp_wins)
     {
         if (threats.opp_wins > 1 || !threats.legal_blocks)
         {
-            return -(AI_WIN_SCORE - ply);
+            return -AI_WIN_SCORE + ply + 2;
         }
 
         if (ply >= FORCED_PLY_LIMIT)
@@ -56,20 +63,29 @@ int negamax(Board *board, Cell side, int depth, int alpha, int beta,
 
         search_set(board, block.row, block.col, CELL_EMPTY);
         if (!ctx.stopped)
-            tt_store_search(key, depth, score, alpha, beta, block);
+            tt_store_search(key, tt_depth, score, alpha, beta, block);
         return score;
     }
 
     Move fork;
     if (has_winning_fork(board, side, &fork))
-        return AI_WIN_SCORE - ply - 2;
-    if (depth <= 0)
+        return AI_WIN_SCORE - ply - 3;
+
+    ScoredMove moves[GOBANG_CELLS];
+    int count = collect_evasions(board, side, tt_move, moves);
+    if (count == 0)
+        return -AI_WIN_SCORE + ply + 4;
+    int defending = count > 0;
+    /* 最后三个空点继续搜到终局，避免将黑棋无合法着估为和棋。 */
+    int extend = defending && depth > -DEFENSE_EXTENSION;
+    if ((depth <= 0 && !extend && board->empty_count > 3) || ply >= FORCED_PLY_LIMIT)
     {
         int value = evaluate_board(board, side);
-        tt_store(key, 0, value, TT_EXACT, (Move){-1, -1});
+        tt_store(key, tt_depth, value, TT_EXACT, (Move){-1, -1});
         return value;
     }
 
+    int next_depth = depth > -DEFENSE_EXTENSION ? depth - 1 : depth;
     int alpha_orig = alpha;
     int best = -AI_INF;
     Move best_move = tt_move;
@@ -79,7 +95,7 @@ int negamax(Board *board, Cell side, int depth, int alpha, int beta,
     {
         uint64_t child_hash = hash ^ zobrist[color_index(side)][tt_move.row][tt_move.col];
         search_set(board, tt_move.row, tt_move.col, side);
-        best = -negamax(board, opposite_color(side), depth - 1, -beta, -alpha,
+        best = -negamax(board, opposite_color(side), next_depth, -beta, -alpha,
                         tt_move, side, ply + 1, child_hash);
         search_set(board, tt_move.row, tt_move.col, CELL_EMPTY);
         if (ctx.stopped)
@@ -87,17 +103,24 @@ int negamax(Board *board, Cell side, int depth, int alpha, int beta,
         if (best >= beta)
         {
             ctx.cutoffs++;
-            tt_store(key, depth, best, TT_LOWER, tt_move);
+            tt_store(key, tt_depth, best, TT_LOWER, tt_move);
             return best;
         }
         if (best > alpha)
             alpha = best;
     }
 
-    ScoredMove moves[AI_NODE_CANDIDATES];
-    int count = collect_quiet(board, side, tt_move, moves, AI_NODE_CANDIDATES, 0);
-    if (ctx.stopped || count == 0)
+    if (!defending)
+        count = collect_quiet(board, side, tt_move, moves, AI_NODE_CANDIDATES, 0);
+    if (ctx.stopped)
         return 0;
+    if (count == 0)
+    {
+        /* 无合法黑着与满盘和棋不同。若仅剩远处空点，不据此判负。 */
+        Move legal;
+        return side == CELL_BLACK && !rules_first_legal(board, side, active_rules, &legal)
+             ? -AI_WIN_SCORE + ply + 1 : 0;
+    }
 
     /* collect_quiet puts the legal transposition move first. */
     for (int i = tt_move.row >= 0; i < count; i++)
@@ -111,24 +134,24 @@ int negamax(Board *board, Cell side, int depth, int alpha, int beta,
         int score;
         if (i == 0)
         {
-            score = -negamax(board, opposite_color(side), depth - 1,
+            score = -negamax(board, opposite_color(side), next_depth,
                              -beta, -alpha, move, side, ply + 1, hash);
         }
         else
         {
             /* Late quiet moves only need a full-depth probe if they raise alpha. */
-            int reduce = depth >= 4 && i >= 5 && moves[i].score < 10000 &&
+            int reduce = !defending && depth >= 4 && i >= 5 && moves[i].score < 10000 &&
                          board_win_count(board, side) == 0;
-            score = -negamax(board, opposite_color(side), depth - 1 - reduce,
+            score = -negamax(board, opposite_color(side), next_depth - reduce,
                              -alpha - 1, -alpha, move, side, ply + 1, hash);
             if (reduce && score > alpha)
             {
-                score = -negamax(board, opposite_color(side), depth - 1,
+                score = -negamax(board, opposite_color(side), next_depth,
                                  -alpha - 1, -alpha, move, side, ply + 1, hash);
             }
             if (score > alpha && score < beta)
             {
-                score = -negamax(board, opposite_color(side), depth - 1,
+                score = -negamax(board, opposite_color(side), next_depth,
                                  -beta, -alpha, move, side, ply + 1, hash);
             }
         }
@@ -157,7 +180,7 @@ int negamax(Board *board, Cell side, int depth, int alpha, int beta,
         }
     }
 
-    tt_store_search(key, depth, best, alpha_orig, beta, best_move);
+    tt_store_search(key, tt_depth, best, alpha_orig, beta, best_move);
     return best;
 }
 
@@ -172,7 +195,7 @@ int root_search_subset(Board *board, Cell side,
         return 0;
     }
 
-    int order[AI_ROOT_CANDIDATES];
+    int order[GOBANG_CELLS];
     int order_count = 0;
     int preferred_index = -1;
 

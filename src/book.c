@@ -3,26 +3,15 @@
 #include "board.h"
 #include "rules.h"
 
-/*
- * 极简 renju 开局库。坐标 1 基，按黑、白、黑、白……排列。
- * 只覆盖前几手，用于降低开局固定思考时间；纯 AI 强度实验可关闭。
- */
-static const int BOOK_LINES[][12] = {
-    {8, 8},
-    {8, 8, 7, 8},
-    {8, 8, 7, 8, 8, 7},
-    {8, 8, 7, 8, 8, 7, 7, 7},
-    {8, 8, 8, 9},
-    {8, 8, 8, 9, 7, 7},
-    {8, 8, 8, 9, 7, 7, 9, 8},
-    {8, 8, 8, 7},
-    {8, 8, 8, 7, 9, 8},
-    {8, 8, 8, 7, 9, 8, 7, 9},
-    {8, 8, 7, 7},
-    {8, 8, 7, 7, 7, 8},
-    {8, 8, 7, 7, 7, 8, 8, 7},
-    {8, 8, 9, 8},
-    {8, 8, 9, 8, 8, 7},
+/* 1 基行列，黑白交替。相同前缀优先使用第一条，旋转和镜像由查找处理。 */
+#define BOOK_PLIES 5
+static const int BOOK_LINES[][2 * BOOK_PLIES] = {
+    {8, 8, 7, 8, 7, 7, 6, 6, 8, 9},  /* H8 H7 G7 F6 I8 */
+    {8, 8, 7, 8, 7, 7, 9, 9, 6, 7},  /* H8 H7 G7 I9 G6 */
+    {8, 8, 7, 8, 6, 7, 7, 7},
+    {8, 8, 7, 7, 7, 9, 9, 7},
+    {8, 8, 7, 7, 7, 8, 8, 9},
+    {8, 8, 7, 7, 8, 9, 8, 10},
 };
 
 static Move book_point(const int *entry, int symmetry)
@@ -38,23 +27,11 @@ static Move book_point(const int *entry, int symmetry)
     return (Move){r,c};
 }
 
-static int line_length(const int *line)
-{
-    int length = 0;
-    while (length < 12 && line[length] != 0)
-    {
-        length += 2;
-    }
-    return length / 2;
-}
-
 int book_lookup(const Board *board, Cell color, RuleSet rules, Move *move)
 {
-    int stones = board_count_color(board, CELL_BLACK) + board_count_color(board, CELL_WHITE);
-    if (stones >= 4)
-    {
+    int stones = GOBANG_CELLS - board->empty_count;
+    if (stones >= BOOK_PLIES || color != (stones % 2 ? CELL_WHITE : CELL_BLACK))
         return 0;
-    }
 
     int line_count = (int)(sizeof BOOK_LINES / sizeof BOOK_LINES[0]);
     for (int symmetry = 0; symmetry < 8; symmetry++)
@@ -62,8 +39,8 @@ int book_lookup(const Board *board, Cell color, RuleSet rules, Move *move)
         for (int i = 0; i < line_count; i++)
         {
             const int *line = BOOK_LINES[i];
-            if (line_length(line) <= stones ||
-                color != (stones % 2 ? CELL_WHITE : CELL_BLACK)) continue;
+            if (!line[2 * stones])
+                continue;
             int ply = 0;
             for (; ply < stones; ply++)
             {

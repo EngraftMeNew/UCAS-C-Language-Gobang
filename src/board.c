@@ -37,6 +37,7 @@ void board_init(Board *board)
 {
     lines_init();
     memset(board, 0, sizeof *board);
+    board->empty_count = GOBANG_CELLS;
     patterns_init(board);
 }
 
@@ -59,26 +60,7 @@ void search_set(Board *board, int row, int col, Cell cell)
         return;
     }
 
-    int delta = (cell != CELL_EMPTY) - (old != CELL_EMPTY);
-
-    for (int dr = -NEAR_RADIUS; dr <= NEAR_RADIUS; dr++)
-    {
-        for (int dc = -NEAR_RADIUS; dc <= NEAR_RADIUS; dc++)
-        {
-            if (dr == 0 && dc == 0)
-            {
-                continue;
-            }
-
-            int r = row + dr;
-            int c = col + dc;
-            if (board_in_bounds(r, c))
-            {
-                board->near[r][c] = (unsigned char)(board->near[r][c] + delta);
-            }
-        }
-    }
-
+    board->empty_count += (cell == CELL_EMPTY) - (old == CELL_EMPTY);
     board->cells[row][col] = cell;
 
     if (old != CELL_EMPTY)
@@ -101,6 +83,11 @@ void board_set(Board *board, int row, int col, Cell cell)
 {
     if (board->cells[row][col] == cell)
         return;
+    int delta = (cell != CELL_EMPTY) - (board->cells[row][col] != CELL_EMPTY);
+    for (int dr = -NEAR_RADIUS; dr <= NEAR_RADIUS; dr++)
+        for (int dc = -NEAR_RADIUS; dc <= NEAR_RADIUS; dc++)
+            if ((dr || dc) && board_in_bounds(row + dr, col + dc))
+                board->near[row + dr][col + dc] += delta;
     search_set(board, row, col, cell);
 #ifndef GOBANG_DISABLE_LINE_CACHE
     lines_update(board, row * GOBANG_SIZE + col);
@@ -160,16 +147,5 @@ int board_has_color_stone(const Board *board, Cell color)
 
 int board_is_full(const Board *board)
 {
-    for (int row = 0; row < GOBANG_SIZE; row++)
-    {
-        for (int col = 0; col < GOBANG_SIZE; col++)
-        {
-            if (board->cells[row][col] == CELL_EMPTY)
-            {
-                return 0;
-            }
-        }
-    }
-
-    return 1;
+    return board->empty_count == 0;
 }

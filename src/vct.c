@@ -29,32 +29,33 @@ static int defend(Board *board, Cell side, int depth, double deadline)
     if (!depth || !has_winning_fork(board, side, &fork))
         return 0;
 
-    /* 先查直接封堵和反冲。其余空点仍须验证，尤其是连珠黑棋
-     * 的合法性可能因防守着改变，不能只枚举活三两端。 */
-    int replies = 0;
-    for (int pass = 0; pass < 2; pass++)
+    ScoredMove moves[GOBANG_CELLS];
+    int count = collect_evasions(board, defender, fork, moves);
+    if (count < 0)
+    {
+        /* 无法收窄时逐一验证所有合法应手，包含远处改变黑棋禁手的着法。 */
+        count = 0;
         for (int i = 0; i < GOBANG_CELLS; i++)
         {
             int r = i / GOBANG_SIZE, c = i % GOBANG_SIZE;
-            if (!board_is_empty(board, r, c))
+            if (!board_is_empty(board, r, c) ||
+                (defender == CELL_BLACK && rules_forbidden_type_rule(board, r, c, active_rules)))
                 continue;
-            int urgent = (r == fork.row && c == fork.col) ||
-                         shape_at(board, i, defender) >= SHAPE_FOUR ||
-                         shape_at(board, i, side) >= SHAPE_FOUR;
-            if (urgent != (pass == 0))
-                continue;
-            if (now_ms() >= deadline)
-                return -1;
-            if (defender == CELL_BLACK && rules_forbidden_type_rule(board, r, c, active_rules))
-                continue;
-            replies++;
-            search_set(board, r, c, defender);
-            int result = attack(board, side, depth, deadline, &next);
-            search_set(board, r, c, CELL_EMPTY);
-            if (result != 1)
-                return result;
+            moves[count++].move = (Move){r, c};
         }
-    return replies > 0;
+    }
+    for (int i = 0; i < count; i++)
+    {
+        if (now_ms() >= deadline)
+            return -1;
+        Move m = moves[i].move;
+        search_set(board, m.row, m.col, defender);
+        int result = attack(board, side, depth, deadline, &next);
+        search_set(board, m.row, m.col, CELL_EMPTY);
+        if (result != 1)
+            return result;
+    }
+    return 1;
 }
 
 static int attack(Board *board, Cell side, int depth, double deadline, Move *best)
