@@ -1,39 +1,20 @@
-CC = gcc
+CC ?= cc
+AR ?= ar
+CFLAGS ?= -O3 -Wall -Wextra
+CPPFLAGS += -Iinclude
+OBJECTS := $(patsubst src/%.c,build/%.o,$(wildcard src/*.c))
 
-CFLAGS = -g -Wall -Wextra -O2 -fexec-charset=UTF-8 -finput-charset=UTF-8
+.PHONY: all clean
+all: build/libgobang.a
 
-BUILD_DIR = build
-SRCS = $(wildcard *.c)
-OBJS = $(SRCS:%.c=$(BUILD_DIR)/%.o)
-TARGET = gobang.exe
+build/libgobang.a: $(OBJECTS)
+	$(AR) rcs $@ $^
 
-all: clean $(TARGET)
-
-preclean:
-	-@taskkill /IM $(TARGET) /F >nul 2>nul || exit 0
-	-@if exist $(TARGET) del /F /Q $(TARGET)
-	-@if exist $(BUILD_DIR)\*.o del /F /Q $(BUILD_DIR)\*.o
-	
-$(TARGET): $(OBJS)
-	$(CC) $(CFLAGS) $(OBJS) -o $(TARGET)
-
-$(BUILD_DIR):
-	@if not exist $(BUILD_DIR) mkdir $(BUILD_DIR)
-
-$(BUILD_DIR)/%.o: %.c | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -c $< -o $@
+build/%.o: src/%.c
+	@mkdir -p build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c17 -pthread -MMD -MP -c $< -o $@
 
 clean:
-	@if exist $(TARGET) del $(TARGET)
-	@if exist $(BUILD_DIR) rmdir /S /Q $(BUILD_DIR)
+	rm -f $(OBJECTS) $(OBJECTS:.o=.d) build/libgobang.a
 
-# 注意：PowerShell/cmd 都能执行 chcp；加 >nul 让它不输出那句提示
-run:
-	@powershell -NoProfile -Command "chcp 65001 *> $$null; [Console]::OutputEncoding=[Text.UTF8Encoding]::new(); [Console]::InputEncoding=[Text.UTF8Encoding]::new(); .\$(TARGET)"
-
-
-rerun: all run
-
-selftest: CFLAGS += -DAI_SELFTEST
-selftest: clean $(TARGET)
-	@.\$(TARGET)
+-include $(OBJECTS:.o=.d)

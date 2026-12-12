@@ -1,9 +1,0 @@
-.vscode
-*.exe
-gobang_old.c
-*.o
-old/
-build/
-*.txt
-*.py
-*.html
