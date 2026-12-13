@@ -38,6 +38,16 @@ int should_stop(void)
     return ctx.stopped;
 }
 
+/* 前几轮每次加两层。用掉八分之一预算后改为逐层加深，
+ * 让截止前最后一次完整搜索尽量接近能达到的深度。 */
+int next_iteration_depth(int depth)
+{
+    double budget = ctx.deadline_ms - ctx.start_ms;
+    if (depth >= 6 && now_ms() - ctx.start_ms > budget / 8)
+        return depth + 1;
+    return depth + 2;
+}
+
 void begin_search(double start_ms, int hard_ms, int soft_ms)
 {
     tt_begin();

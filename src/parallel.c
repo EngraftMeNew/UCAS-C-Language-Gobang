@@ -184,7 +184,7 @@ void search_parallel(const Board *board, Cell side, const AiConfig *config,
         }
         if (finish_iteration(result, best->best_move, best->best_score, depth))
             break;
-        depth += 2;
+        depth = next_iteration_depth(depth);
         margin = depth >= 8 ? INITIAL_MARGIN : 0;
         if (now_ms() + 30.0 >= ctx.deadline_ms)
         {

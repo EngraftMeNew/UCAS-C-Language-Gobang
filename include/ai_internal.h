@@ -8,6 +8,7 @@
 #include "patterns.h"
 
 #define AI_WIN_SCORE 100000000
+#define AI_MATE_THRESHOLD (AI_WIN_SCORE - 1024)
 #define AI_INF 1000000000
 
 #ifdef GOBANG_DISABLE_DEEP
@@ -94,6 +95,7 @@ void tt_store_search(uint64_t key, int depth, int score, int alpha, int beta, Mo
 double now_ms(void);
 int time_is_up(void);
 int should_stop(void);
+int next_iteration_depth(int depth);
 void begin_search(double start_ms, int hard_ms, int soft_ms);
 void select_time_budget(const Board *board, const AiConfig *config,
                         int *soft_out, int *hard_out);

@@ -181,6 +181,14 @@ int negamax(Board *board, Cell side, int depth, int alpha, int beta,
             ctx.cutoffs++;
             break;
         }
+        /* 常规候选全都失守时，再检查邻域内的其余合法防点。
+         * 排序和提示着不变，扩展列表的前缀已经搜过。 */
+        if (!defending && i + 1 == AI_NODE_CANDIDATES && best <= -AI_MATE_THRESHOLD)
+        {
+            count = collect_quiet(board, side, tt_move, moves, GOBANG_CELLS, 0);
+            if (ctx.stopped)
+                return 0;
+        }
     }
 
     tt_store_search(key, tt_depth, best, alpha_orig, beta, best_move);

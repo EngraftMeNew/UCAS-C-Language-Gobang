@@ -21,7 +21,7 @@ int finish_iteration(Iteration *result, Move move, int score, int depth)
     int delta = abs(score - result->score);
     *result = (Iteration){move, score, depth, stable};
 
-    if (abs(score) >= AI_WIN_SCORE - 1024)
+    if (abs(score) >= AI_MATE_THRESHOLD)
         ctx.stop_reason = AI_STOP_MATE;
     else if (depth >= 16 && stable >= 3 && delta < 50)
         ctx.stop_reason = AI_STOP_STABLE;
@@ -31,7 +31,7 @@ int finish_iteration(Iteration *result, Move move, int score, int depth)
 static void search_serial(Board *board, Cell side, int max_depth,
                           ScoredMove *roots, int count, Iteration *result)
 {
-    for (int depth = 2; depth <= max_depth && !time_is_up(); depth += 2)
+    for (int depth = 2; depth <= max_depth && !time_is_up(); depth = next_iteration_depth(depth))
     {
         /* Preserve the ordering of the remaining moves across iterations. */
         for (int i = 1; i < count; i++)
