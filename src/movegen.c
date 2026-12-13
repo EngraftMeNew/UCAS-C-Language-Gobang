@@ -1,4 +1,3 @@
-#include <stdlib.h>
 #include "ai_internal.h"
 
 static int move_wins(const Board *board, int row, int col, Cell color)
@@ -10,11 +9,6 @@ static int move_wins(const Board *board, int row, int col, Cell color)
         if (board_count_through(board, row, col, DIRECTIONS[d][0], DIRECTIONS[d][1], color) == 5)
             return 1;
     return 0;
-}
-
-static int center_distance(const Move *move)
-{
-    return abs(move->row - GOBANG_CENTER) + abs(move->col - GOBANG_CENTER);
 }
 
 /* 成五掩码包含长连。黑棋恰五优先，满足此条件的胜点必定合法。 */
@@ -122,52 +116,54 @@ int has_winning_fork(const Board *board, Cell side, Move *move)
     return 0;
 }
 
-/* 维护有序的前 limit 手，无需对全部空点排序。同分时
- * 依次按中心距离和扫描顺序决定，置换表提示着始终排第一。 */
+/* 每个键按分数、中心距离、扫描顺序排序。低 8 位保存取反的格号，
+ * 只为入选的前 limit 手展开坐标和分数。 */
 int collect_quiet(const Board *board, Cell side, Move preferred,
                   ScoredMove *out, int limit, int deep)
 {
-    Cell opponent = opposite_color(side);
-    int count = 0;
-    if (time_is_up())
+    if (limit <= 0 || time_is_up())
         return 0;
-    uint64_t mask[4];
+    Cell opponent = opposite_color(side);
+    int hint = board_in_bounds(preferred.row, preferred.col)
+             ? preferred.row * GOBANG_SIZE + preferred.col : -1;
+    int check_black = side == CELL_BLACK && active_rules == RULE_RENJU;
+    uint64_t mask[4], top[GOBANG_CELLS];
     nearby_empty(board, mask);
+    int count = 0;
+    uint64_t cutoff = 0;
     for (int w = 0; w < 4; w++)
         for (uint64_t bits = mask[w]; bits; bits &= bits - 1)
         {
             int i = 64 * w + __builtin_ctzll(bits);
             int row = i / GOBANG_SIZE, col = i % GOBANG_SIZE;
-            Move move = {row, col};
-            int hint = row == preferred.row && col == preferred.col;
             int attack = deep ? point_score_deep(board, row, col, side)
-                              : point_score(board, row, col, side);
+                              : pattern_priority(shape_at(board, i, side));
             int defense = deep ? point_score_deep(board, row, col, opponent)
-                               : point_score(board, row, col, opponent);
-            int score = hint ? AI_INF : 2 * attack + defense;
-            if (count == limit && score < out[count - 1].score)
+                               : pattern_priority(shape_at(board, i, opponent));
+            int score = hint == i ? AI_INF : 2 * attack + defense;
+            uint64_t key = ((uint64_t)score << 16) | point_tiebreaker(i);
+            if (key <= cutoff)
                 continue;
-            if (side == CELL_BLACK &&
-                rules_forbidden_type_rule(board, row, col, active_rules) != FORBIDDEN_NONE)
+            if (check_black && shape_at(board, i, CELL_BLACK) >= 2 * SHAPE_THREE &&
+                rules_forbidden_type(board, row, col) != FORBIDDEN_NONE)
                 continue;
 
-            int pos = count;
-            while (pos > 0)
+            if (count < limit)
+                count++;
+            int j = count - 1;
+            while (j && top[j - 1] < key)
             {
-                ScoredMove prev = out[pos - 1];
-                if (prev.score > score ||
-                    (prev.score == score && center_distance(&prev.move) <= center_distance(&move)))
-                    break;
-                if (pos < limit)
-                    out[pos] = prev;
-                pos--;
+                top[j] = top[j - 1];
+                j--;
             }
-            if (pos < limit)
-            {
-                out[pos] = (ScoredMove){move, score};
-                if (count < limit)
-                    count++;
-            }
+            top[j] = key;
+            if (count == limit)
+                cutoff = top[count - 1];
         }
+    for (int j = 0; j < count; j++)
+    {
+        int i = UINT8_MAX - (uint8_t)top[j];
+        out[j] = (ScoredMove){{i / GOBANG_SIZE, i % GOBANG_SIZE}, (int)(top[j] >> 16)};
+    }
     return count;
 }

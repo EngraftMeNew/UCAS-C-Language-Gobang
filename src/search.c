@@ -5,6 +5,16 @@
 #define FORCED_PLY_LIMIT (AI_MAX_DEPTH + 12)
 #define DEFENSE_EXTENSION 6
 
+/* 子局面的哈希可以提前算出，让置换表读取与棋形更新重叠。 */
+static uint64_t play_child(Board *board, Move move, Cell side, uint64_t hash, SearchUndo *undo)
+{
+    int color = color_index(side);
+    hash ^= zobrist[color][move.row][move.col];
+    tt_prefetch(hash ^ zobrist_side[1 - color]);
+    search_play(board, move, side, undo);
+    return hash;
+}
+
 int negamax(Board *board, Cell side, int depth, int alpha, int beta,
             Move last_move, Cell last_color, int ply, uint64_t hash)
 {
@@ -36,6 +46,7 @@ int negamax(Board *board, Cell side, int depth, int alpha, int beta,
         return tt_value;
     }
 
+    SearchUndo undo;
     ThreatInfo threats;
     scan_threats(board, side, &threats);
 
@@ -54,14 +65,12 @@ int negamax(Board *board, Cell side, int depth, int alpha, int beta,
         if (ply >= FORCED_PLY_LIMIT)
             return evaluate_board(board, side);
         Move block = threats.block_move;
-        uint64_t move_key = zobrist[color_index(side)][block.row][block.col];
-        search_set(board, block.row, block.col, side);
-        hash ^= move_key;
+        uint64_t child_hash = play_child(board, block, side, hash, &undo);
 
         int score = -negamax(board, opposite_color(side), depth,
-                             -beta, -alpha, block, side, ply + 1, hash);
+                             -beta, -alpha, block, side, ply + 1, child_hash);
 
-        search_set(board, block.row, block.col, CELL_EMPTY);
+        search_undo(board, block, &undo);
         if (!ctx.stopped)
             tt_store_search(key, tt_depth, score, alpha, beta, block);
         return score;
@@ -89,15 +98,13 @@ int negamax(Board *board, Cell side, int depth, int alpha, int beta,
     int alpha_orig = alpha;
     int best = -AI_INF;
     Move best_move = tt_move;
-    /* A move saved from a shallower search can cut off the node before
-     * scoring, sorting and checking every other candidate. */
+    /* 置换表中的首选着若直接截断，就不必再给其余候选打分排序。 */
     if (tt_move.row >= 0)
     {
-        uint64_t child_hash = hash ^ zobrist[color_index(side)][tt_move.row][tt_move.col];
-        search_set(board, tt_move.row, tt_move.col, side);
+        uint64_t child_hash = play_child(board, tt_move, side, hash, &undo);
         best = -negamax(board, opposite_color(side), next_depth, -beta, -alpha,
                         tt_move, side, ply + 1, child_hash);
-        search_set(board, tt_move.row, tt_move.col, CELL_EMPTY);
+        search_undo(board, tt_move, &undo);
         if (ctx.stopped)
             return 0;
         if (best >= beta)
@@ -122,42 +129,38 @@ int negamax(Board *board, Cell side, int depth, int alpha, int beta,
              ? -AI_WIN_SCORE + ply + 1 : 0;
     }
 
-    /* collect_quiet puts the legal transposition move first. */
+    /* 两种候选生成器都会把已搜索的置换表着法排在首位。 */
     for (int i = tt_move.row >= 0; i < count; i++)
     {
         Move move = moves[i].move;
-        uint64_t move_key = zobrist[color_index(side)][move.row][move.col];
-
-        search_set(board, move.row, move.col, side);
-        hash ^= move_key;
+        uint64_t child_hash = play_child(board, move, side, hash, &undo);
 
         int score;
         if (i == 0)
         {
             score = -negamax(board, opposite_color(side), next_depth,
-                             -beta, -alpha, move, side, ply + 1, hash);
+                             -beta, -alpha, move, side, ply + 1, child_hash);
         }
         else
         {
-            /* Late quiet moves only need a full-depth probe if they raise alpha. */
+            /* 靠后的平静着先减一层，能提高下界时再以完整深度复查。 */
             int reduce = !defending && depth >= 4 && i >= 5 && moves[i].score < 10000 &&
                          board_win_count(board, side) == 0;
             score = -negamax(board, opposite_color(side), next_depth - reduce,
-                             -alpha - 1, -alpha, move, side, ply + 1, hash);
+                             -alpha - 1, -alpha, move, side, ply + 1, child_hash);
             if (reduce && score > alpha)
             {
                 score = -negamax(board, opposite_color(side), next_depth,
-                                 -alpha - 1, -alpha, move, side, ply + 1, hash);
+                                 -alpha - 1, -alpha, move, side, ply + 1, child_hash);
             }
             if (score > alpha && score < beta)
             {
                 score = -negamax(board, opposite_color(side), next_depth,
-                                 -beta, -alpha, move, side, ply + 1, hash);
+                                 -beta, -alpha, move, side, ply + 1, child_hash);
             }
         }
 
-        hash ^= move_key;
-        search_set(board, move.row, move.col, CELL_EMPTY);
+        search_undo(board, move, &undo);
 
         if (ctx.stopped)
         {
@@ -216,57 +219,49 @@ int root_search_subset(Board *board, Cell side,
         order[preferred_index] = tmp;
     }
 
+    SearchUndo undo;
     uint64_t hash = compute_hash(board);
-    int alpha = (shared_alpha != NULL) ? atomic_load(shared_alpha) : -AI_INF;
+    int alpha = -AI_INF;
     int best = -AI_INF;
     Move chosen = {-1, -1};
 
     for (int k = 0; k < order_count; k++)
     {
-        if (shared_alpha != NULL)
-        {
-            int shared = atomic_load(shared_alpha);
-            if (shared > alpha)
-            {
-                alpha = shared;
-            }
-        }
+        if (shared_alpha)
+            alpha = atomic_load(shared_alpha);
 
         int i = order[k];
         Move move = moves[i].move;
-        uint64_t move_key = zobrist[color_index(side)][move.row][move.col];
-
-        search_set(board, move.row, move.col, side);
-        hash ^= move_key;
+        uint64_t child_hash = play_child(board, move, side, hash, &undo);
 
         int score;
         if (k == 0)
         {
             score = -negamax(board, opposite_color(side), depth - 1,
-                             -AI_INF, -alpha, move, side, 1, hash);
-
+                             -AI_INF, -alpha, move, side, 1, child_hash);
         }
         else
         {
             score = -negamax(board, opposite_color(side), depth - 1,
-                             -alpha - 1, -alpha, move, side, 1, hash);
+                             -alpha - 1, -alpha, move, side, 1, child_hash);
             if (score > alpha)
             {
+                /* 窄窗只给出下界。即使其他线程刚提高了下界，也要重搜。 */
+                if (shared_alpha)
+                    alpha = atomic_load(shared_alpha);
                 score = -negamax(board, opposite_color(side), depth - 1,
-                                 -AI_INF, -alpha, move, side, 1, hash);
+                                 -AI_INF, -alpha, move, side, 1, child_hash);
             }
         }
 
-        hash ^= move_key;
-        search_set(board, move.row, move.col, CELL_EMPTY);
+        search_undo(board, move, &undo);
 
         if (ctx.stopped)
         {
             return 0;
         }
 
-        /* A fail-low is an upper bound, possibly inherited from another
-         * worker. Only the move which actually raises alpha owns its score. */
+        /* 未越过下界时只有上界，不能当作此手的实际得分。 */
         if (score > alpha)
         {
             best = score;

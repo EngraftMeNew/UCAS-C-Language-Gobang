@@ -74,7 +74,8 @@ static void *parallel_worker_main(void *arg)
         {
             job->best_move = iter;
             job->best_score = score;
-            preferred = iter;
+            if (iter.row >= 0)
+                preferred = iter;
         }
 
         pthread_barrier_wait(job->barrier);
@@ -142,10 +143,11 @@ void search_parallel(const Board *board, Cell side, const AiConfig *config,
         }
     }
     pthread_mutex_unlock(&launch);
-    for (int depth = 2; depth <= config->max_depth; depth += 2)
+    int alpha_seed = -AI_INF;
+    for (int depth = 2; depth <= config->max_depth; )
     {
         shared_depth = depth;
-        atomic_store(&shared_alpha, -AI_INF);
+        atomic_store(&shared_alpha, alpha_seed);
         pthread_barrier_wait(&barrier);
         pthread_barrier_wait(&barrier);
 
@@ -169,8 +171,20 @@ void search_parallel(const Board *board, Cell side, const AiConfig *config,
             break;
         }
 
+        /* 所有线程均未突破试探下界时，当前深度没有精确根分。
+         * 取消下界后重搜同一深度，保留各线程的置换表和上一轮首选着。 */
+        if (best->best_score == -AI_INF)
+        {
+            if (alpha_seed == -AI_INF)
+                break;
+            alpha_seed = -AI_INF;
+            continue;
+        }
         if (finish_iteration(result, best->best_move, best->best_score, depth))
             break;
+        /* 从第八层起，用上轮分数减少各线程首着的全窗口搜索。 */
+        alpha_seed = depth >= 6 ? result->score - 200 : -AI_INF;
+        depth += 2;
         if (now_ms() + 30.0 >= ctx.deadline_ms)
         {
             ctx.stop_reason = AI_STOP_SOFT_TIME;

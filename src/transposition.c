@@ -18,6 +18,7 @@ typedef struct
     TTEntry slots[TT_WAYS];
 } Bucket;
 
+static _Thread_local void *storage;
 static _Thread_local Bucket *table;
 static _Thread_local uint8_t generation;
 uint64_t zobrist[2][GOBANG_SIZE][GOBANG_SIZE];
@@ -48,7 +49,12 @@ void tt_begin(void)
     pthread_once(&zobrist_once, init_zobrist);
 
     if (!table)
-        table = calloc(TT_BUCKETS, sizeof *table);
+    {
+        /* 每组恰好占一条 64 字节缓存行，避免一次探测跨两行。 */
+        storage = calloc(TT_BUCKETS + 1, sizeof *table);
+        if (storage)
+            table = (Bucket *)(((uintptr_t)storage + 63) & ~(uintptr_t)63);
+    }
     if (++generation == 0)
     {
         if (table)
@@ -59,7 +65,8 @@ void tt_begin(void)
 
 void tt_release(void)
 {
-    free(table);
+    free(storage);
+    storage = NULL;
     table = NULL;
 }
 
@@ -80,6 +87,12 @@ uint64_t compute_hash(const Board *board)
     }
 
     return hash;
+}
+
+void tt_prefetch(uint64_t key)
+{
+    if (table)
+        __builtin_prefetch(&table[key % TT_BUCKETS], 0, 1);
 }
 
 int tt_probe(uint64_t key, int depth, int alpha, int beta,

@@ -101,9 +101,10 @@ int try_extended_defense(Board *board, Cell side, Move *defense)
             rules_forbidden_type_rule(board, threat.row, threat.col, active_rules))
             continue;
 
-        search_set(board, threat.row, threat.col, side);
+        SearchUndo undo;
+        search_play(board, threat, side, &undo);
         int remaining = find_threat(board, opponent, four, &ignored);
-        search_set(board, threat.row, threat.col, CELL_EMPTY);
+        search_undo(board, threat, &undo);
         if (!remaining)
         {
             *defense = threat;

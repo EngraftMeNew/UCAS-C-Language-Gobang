@@ -83,6 +83,7 @@ static inline int color_index(Cell color)
 /* transposition.c */
 void tt_begin(void);
 void tt_release(void);
+void tt_prefetch(uint64_t key);
 uint64_t compute_hash(const Board *board);
 int tt_probe(uint64_t key, int depth, int alpha, int beta,
              Move *best_move, int *value);

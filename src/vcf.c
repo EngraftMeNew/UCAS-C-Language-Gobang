@@ -66,7 +66,9 @@ static int vcf_node(Board *board, Cell side, int depth, Move *best)
                     rules_forbidden_type_rule(board, row, col, active_rules) != FORBIDDEN_NONE)
                     continue;
 
-                search_set(board, row, col, side);
+                Move attack = {row, col};
+                SearchUndo attack_undo;
+                search_play(board, attack, side, &attack_undo);
                 Move block;
                 int wins = find_winning_points(board, side, &block);
                 int result = wins >= 2;
@@ -78,14 +80,15 @@ static int vcf_node(Board *board, Cell side, int depth, Move *best)
                     else
                     {
                         Move ignored;
-                        search_set(board, block.row, block.col, opponent);
+                        SearchUndo block_undo;
+                        search_play(board, block, opponent, &block_undo);
                         result = vcf_node(board, side, depth - 1, &ignored);
-                        search_set(board, block.row, block.col, CELL_EMPTY);
+                        search_undo(board, block, &block_undo);
                     }
                 }
-                search_set(board, row, col, CELL_EMPTY);
+                search_undo(board, attack, &attack_undo);
                 if (result == 1)
-                    *best = (Move){row, col};
+                    *best = attack;
                 if (result != 0)
                     return result;
             }
@@ -141,11 +144,12 @@ int collect_root_moves(Board *board, Cell side, int soft_ms, ScoredMove moves[GO
         vcf_nodes = 0;
         Move move = moves[i].move;
         Move ignored;
-        search_set(board, move.row, move.col, side);
+        SearchUndo undo;
+        search_play(board, move, side, &undo);
         int losing = vcf_node(board, opponent, 8, &ignored);
         if (losing == 0 && use_vct)
             losing = vct_search(board, opponent, 7, vcf_deadline_ms, &ignored);
-        search_set(board, move.row, move.col, CELL_EMPTY);
+        search_undo(board, move, &undo);
         if (losing != 1)
             replies[kept++] = moves[i];
     }

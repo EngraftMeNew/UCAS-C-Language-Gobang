@@ -1,4 +1,5 @@
 #include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "board.h"
@@ -15,13 +16,17 @@ typedef struct
     int attack, defense;
 } Value;
 
-static Value values[65536];
+/* 低位是黑先分，高位是白先分。全盘单方分数不超过 225 × 1250，
+ * 以 2^32 为基数做加减，最后统一处理低位为负时的借位。 */
+#define SCORE_UNIT (INT64_C(1) << 32)
+static int64_t values[2][65536];
 static int priorities[65536];
+static uint16_t move_order[GOBANG_CELLS];
 static uint64_t neighbors[GOBANG_CELLS][4];
 static uint32_t shapes[1 << 16];
 static uint16_t completions[2][1 << 16];
 static uint16_t walls[GOBANG_CELLS][4];
-static Link affected[GOBANG_CELLS][32];
+static Link affected[GOBANG_CELLS][MAX_AFFECTED];
 static int link_count[GOBANG_CELLS];
 static pthread_once_t once = PTHREAD_ONCE_INIT;
 
@@ -116,6 +121,11 @@ int pattern_priority(unsigned shape)
     return priorities[shape];
 }
 
+unsigned point_tiebreaker(int index)
+{
+    return move_order[index];
+}
+
 /* 只在生成候选时合并棋子周围两格的范围，试走无需更新邻居计数。 */
 void nearby_empty(const Board *board, uint64_t mask[4])
 {
@@ -139,7 +149,9 @@ static void build_patterns(void)
     for (unsigned code = 0; code < 65536; code++)
     {
         priorities[code] = priority(code);
-        values[code] = potential(code);
+        Value v = potential(code);
+        values[0][code] = v.attack - v.defense * SCORE_UNIT;
+        values[1][code] = v.attack * SCORE_UNIT - v.defense;
 
         unsigned black = 0, white = 0;
         for (int k = 0; k < 8; k++)
@@ -154,6 +166,9 @@ static void build_patterns(void)
     }
 
     for (int i = 0; i < GOBANG_CELLS; i++)
+    {
+        int distance = abs(i / GOBANG_SIZE - GOBANG_CENTER) + abs(i % GOBANG_SIZE - GOBANG_CENTER);
+        move_order[i] = ((GOBANG_SIZE - distance) << 8) | (UINT8_MAX - i);
         for (int dr = -2; dr <= 2; dr++)
             for (int dc = -2; dc <= 2; dc++)
             {
@@ -162,6 +177,7 @@ static void build_patterns(void)
                 if (board_in_bounds(r, c))
                     neighbors[i][j / 64] |= 1ULL << (j % 64);
             }
+    }
 
     for (int i = 0; i < GOBANG_CELLS; i++)
         for (int d = 0; d < 4; d++)
@@ -201,24 +217,26 @@ static void update_masks(Board *board, int i, int color, uint16_t old, uint16_t 
         board->fork_mask[color][w] ^= bit;
 }
 
-static void update_point(Board *board, int i, uint32_t before, uint32_t after)
+static inline int64_t point_value(uint32_t shape)
 {
-    Value b0 = values[(uint16_t)before], b1 = values[(uint16_t)after];
-    Value w0 = values[before >> 16], w1 = values[after >> 16];
-    board->potential[0] += b1.attack - b0.attack - w1.defense + w0.defense;
-    board->potential[1] += w1.attack - w0.attack - b1.defense + b0.defense;
-    if ((before | after) & 0xff00ff00u)
+    return values[0][(uint16_t)shape] + values[1][shape >> 16];
+}
+
+static inline int64_t update_point(Board *board, int i, uint32_t before, uint32_t after)
+{
+    if ((before ^ after) & 0xff00ff00u)
     {
         update_masks(board, i, 0, before, after);
         update_masks(board, i, 1, before >> 16, after >> 16);
     }
+    return point_value(after) - point_value(before);
 }
 
-void patterns_update(Board *board, int index, Cell old, Cell cell)
+static inline void update(Board *board, int index, Cell old, Cell cell, SearchUndo *undo)
 {
     uint32_t center = board->shapes[index];
-    update_point(board, index, old == CELL_EMPTY ? center : 0,
-                 cell == CELL_EMPTY ? center : 0);
+    int64_t diff = update_point(board, index, old == CELL_EMPTY ? center : 0,
+                               cell == CELL_EMPTY ? center : 0);
 
     /* 已占据点也保留窗口，撤子即可恢复，不必重新扫描。 */
     for (int n = 0; n < link_count[index]; n++)
@@ -227,6 +245,11 @@ void patterns_update(Board *board, int index, Cell old, Cell cell)
         int i = link.index;
         uint16_t *window = &board->windows[i][link.direction];
         unsigned previous = *window;
+        if (undo)
+        {
+            undo->windows[n] = previous;
+            undo->shapes[n] = board->shapes[i];
+        }
         *window ^= (old ^ cell) << link.shift;
         uint32_t delta = shapes[*window] - shapes[previous];
         if (!delta)
@@ -234,6 +257,48 @@ void patterns_update(Board *board, int index, Cell old, Cell cell)
         uint32_t before = board->shapes[i];
         board->shapes[i] += delta;
         if (board->cells[i / GOBANG_SIZE][i % GOBANG_SIZE] == CELL_EMPTY)
-            update_point(board, i, before, board->shapes[i]);
+            diff += update_point(board, i, before, board->shapes[i]);
+    }
+    int32_t black = (int32_t)diff;
+    board->potential[0] += black;
+    board->potential[1] += (int)((diff - black) / SCORE_UNIT);
+}
+
+void patterns_update(Board *board, int index, Cell old, Cell cell)
+{
+    update(board, index, old, cell, NULL);
+}
+
+void search_play(Board *board, Move move, Cell side, SearchUndo *undo)
+{
+    int index = move.row * GOBANG_SIZE + move.col;
+    memcpy(undo->win_mask, board->win_mask, sizeof undo->win_mask);
+    memcpy(undo->win_count, board->win_count, sizeof undo->win_count);
+    memcpy(undo->four_mask, board->four_mask, sizeof undo->four_mask);
+    memcpy(undo->fork_mask, board->fork_mask, sizeof undo->fork_mask);
+    memcpy(undo->potential, board->potential, sizeof undo->potential);
+    board->cells[move.row][move.col] = side;
+    board->empty_count--;
+    board->stones[side == CELL_WHITE][index / 64] |= 1ULL << (index % 64);
+    update(board, index, CELL_EMPTY, side, undo);
+}
+
+void search_undo(Board *board, Move move, const SearchUndo *undo)
+{
+    int index = move.row * GOBANG_SIZE + move.col;
+    int color = board->cells[move.row][move.col] == CELL_WHITE;
+    board->cells[move.row][move.col] = CELL_EMPTY;
+    board->empty_count++;
+    board->stones[color][index / 64] &= ~(1ULL << (index % 64));
+    memcpy(board->win_mask, undo->win_mask, sizeof undo->win_mask);
+    memcpy(board->win_count, undo->win_count, sizeof undo->win_count);
+    memcpy(board->four_mask, undo->four_mask, sizeof undo->four_mask);
+    memcpy(board->fork_mask, undo->fork_mask, sizeof undo->fork_mask);
+    memcpy(board->potential, undo->potential, sizeof undo->potential);
+    for (int n = 0; n < link_count[index]; n++)
+    {
+        Link link = affected[index][n];
+        board->windows[link.index][link.direction] = undo->windows[n];
+        board->shapes[link.index] = undo->shapes[n];
     }
 }

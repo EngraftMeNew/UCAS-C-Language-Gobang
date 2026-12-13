@@ -14,14 +14,15 @@ static int defend(Board *board, Cell side, int depth, double deadline)
     if (threats.own_wins)
         return 0;
     Move next;
+    SearchUndo undo;
     if (threats.opp_wins)
     {
         if (threats.opp_wins > 1 || !threats.legal_blocks)
             return 1;
         Move block = threats.block_move;
-        search_set(board, block.row, block.col, defender);
+        search_play(board, block, defender, &undo);
         int result = attack(board, side, depth, deadline, &next);
-        search_set(board, block.row, block.col, CELL_EMPTY);
+        search_undo(board, block, &undo);
         return result;
     }
 
@@ -49,9 +50,9 @@ static int defend(Board *board, Cell side, int depth, double deadline)
         if (now_ms() >= deadline)
             return -1;
         Move m = moves[i].move;
-        search_set(board, m.row, m.col, defender);
+        search_play(board, m, defender, &undo);
         int result = attack(board, side, depth, deadline, &next);
-        search_set(board, m.row, m.col, CELL_EMPTY);
+        search_undo(board, m, &undo);
         if (result != 1)
             return result;
     }
@@ -89,9 +90,10 @@ static int attack(Board *board, Cell side, int depth, double deadline, Move *bes
         int index = move.row * GOBANG_SIZE + move.col;
         if (shape_at(board, index, side) < SHAPE_THREE)
             continue;
-        search_set(board, move.row, move.col, side);
+        SearchUndo undo;
+        search_play(board, move, side, &undo);
         int result = defend(board, side, depth - 1, deadline);
-        search_set(board, move.row, move.col, CELL_EMPTY);
+        search_undo(board, move, &undo);
         if (result == 1)
             *best = move;
         if (result != 0)

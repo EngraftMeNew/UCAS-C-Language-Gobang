@@ -12,12 +12,27 @@ static inline unsigned shape_at(const Board *board, int index, Cell color)
     return (uint16_t)(board->shapes[index] >> (color == CELL_BLACK ? 0 : 16));
 }
 
+/* 只在空点试走，每层保存一份并按相反顺序撤销。每个方向至多影响相邻 8 点。
+ * 搜索不维护 near 和线路统计，候选范围用 nearby_empty 实时计算。 */
+enum { MAX_AFFECTED = 4 * 8 };
+typedef struct
+{
+    uint64_t win_mask[2][4], four_mask[2][4], fork_mask[2][4];
+    unsigned short win_count[2];
+    int potential[2];
+    uint32_t shapes[MAX_AFFECTED];
+    uint16_t windows[MAX_AFFECTED];
+} SearchUndo;
+
+void search_play(Board *board, Move move, Cell side, SearchUndo *undo);
+void search_undo(Board *board, Move move, const SearchUndo *undo);
 void nearby_empty(const Board *board, uint64_t mask[4]);
 int pattern_priority(unsigned shape);
+unsigned point_tiebreaker(int index);
 unsigned line_completions(uint16_t window, Cell color);
 void patterns_init(Board *board);
 void patterns_update(Board *board, int index, Cell old, Cell cell);
-/* 试走跳过 near 计数与线路统计，搜索用 nearby_empty 取候选，必须原路撤子。 */
+/* 任意改子时重算受影响的窗口，near 和线路统计由 board_set 另行维护。 */
 void search_set(Board *board, int row, int col, Cell cell);
 
 #endif
