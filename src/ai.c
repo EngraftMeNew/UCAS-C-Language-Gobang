@@ -93,12 +93,19 @@ static int search_position(Board *board, Cell side, const AiConfig *config,
     if (!count || ctx.stopped)
         return rules_first_legal(board, side, active_rules, move);
 
+#ifdef GOBANG_CUDA
+    if (budget >= 3000)
+        preview_prepare(board, side, roots, count);
+#endif
     Iteration result = {.move = roots[0].move, .score = -AI_INF};
     if (config->threads > 1 && count > 1)
         search_parallel(board, side, config, roots, count, &result);
     /* 线程资源不足、预算很短时继续走串行路径，沿用原截止时间。 */
     if (result.depth == 0 && !ctx.timed_out && count > 1)
         search_serial(board, side, config->max_depth, roots, count, &result);
+#ifdef GOBANG_CUDA
+    preview_release();
+#endif
     ctx.completed_depth = result.depth;
     *move = result.move;
     return 1;

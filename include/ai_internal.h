@@ -63,6 +63,9 @@ typedef struct
     int completed_depth;
     _Atomic int *root_bound;
     int root_alpha, restart_root;
+#ifdef GOBANG_CUDA
+    const struct MoveHints *hints;
+#endif
 } SearchContext;
 
 typedef struct
@@ -84,6 +87,12 @@ static inline int color_index(Cell color)
 {
     return (color == CELL_BLACK) ? 0 : 1;
 }
+
+#ifdef GOBANG_CUDA
+void preview_prepare(const Board *board, Cell side, const ScoredMove *roots, int count);
+const int *preview_policy(const Board *board, Cell side);
+void preview_release(void);
+#endif
 
 /* transposition.c */
 void tt_begin(void);

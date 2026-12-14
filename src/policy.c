@@ -1,6 +1,10 @@
 #include <assert.h>
 #include "ai_internal.h"
 #include "policy_weights.h"
+#ifdef GOBANG_CUDA
+#include "preview.h"
+_Static_assert(sizeof directions / sizeof directions[0] == PREVIEW_PATTERNS, "pattern count");
+#endif
 
 /* 单侧从中心向外读四格，遇到异色或边界停止。最高位的 1
  * 保留空格长度，余下各位标明己子。镜像方向共用编号。 */
@@ -90,3 +94,26 @@ int policy_score(const Board *board, int index, const MovePolicy *policy)
     }
     return sum / 512;
 }
+
+#ifdef GOBANG_CUDA
+void preview_encode(const Board *board, Cell side, PreviewPosition *out)
+{
+    int c = color_index(side);
+    out->side = c;
+    out->stones = GOBANG_CELLS - board->empty_count;
+    out->potential = board->potential[c];
+    const uint16_t *map = line_index[c];
+    for (int i = 0; i < GOBANG_CELLS; i++)
+    {
+        Cell cell = board->cells[i / GOBANG_SIZE][i % GOBANG_SIZE];
+        if (cell == CELL_EMPTY && !board->shapes[i])
+        {
+            out->cells[i][0] = UINT16_MAX;
+            continue;
+        }
+        for (int d = 0; d < 4; d++)
+            out->cells[i][d] = cell == CELL_EMPTY ? map[board->windows[i][d]]
+                                                  : PREVIEW_PATTERNS + (cell != side);
+    }
+}
+#endif

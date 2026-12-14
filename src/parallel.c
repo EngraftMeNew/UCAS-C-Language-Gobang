@@ -6,6 +6,9 @@
 typedef struct
 {
     const Board *board;
+#ifdef GOBANG_CUDA
+    const struct MoveHints *hints;
+#endif
     const ScoredMove *roots;
     int root_count;
     int start;
@@ -39,6 +42,9 @@ static void *parallel_worker_main(void *arg)
         return NULL;
     begin_search(job->start_ms, 0, 0);
     ctx.deadline_ms = job->deadline_ms;
+#ifdef GOBANG_CUDA
+    ctx.hints = job->hints;
+#endif
 
     Board board = *job->board;
     Move preferred = {-1, -1};
@@ -107,6 +113,9 @@ void search_parallel(const Board *board, Cell side, const AiConfig *config,
     {
         memset(&jobs[i], 0, sizeof jobs[i]);
         jobs[i].board = board;
+#ifdef GOBANG_CUDA
+        jobs[i].hints = ctx.hints;
+#endif
         jobs[i].roots = roots;
         jobs[i].root_count = count;
         jobs[i].start = i;

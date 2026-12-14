@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include "ai_internal.h"
 #include "policy.h"
 
@@ -119,11 +120,11 @@ int has_winning_fork(const Board *board, Cell side, Move *move)
 
 /* 排序分只用于选择搜索次序。保留主动做三、冲四及拦截复合威胁的加分，
  * 平移后可用无符号键排序，仍低于置换表提示着的 AI_INF。 */
-static int renju_priority(const Board *board, int i, Cell side, const MovePolicy *policy)
+static int renju_priority(const Board *board, int i, Cell side, int score)
 {
     unsigned attack = shape_at(board, i, side);
     unsigned defense = shape_at(board, i, opposite_color(side));
-    int score = 1000000 + policy_score(board, i, policy);
+    score += 1000000;
     score += attack >= SHAPE_FOUR ? 4300 : attack >= SHAPE_THREE ? 2600 : 0;
     score += defense >= SHAPE_FOUR + SHAPE_THREE ? 3900 : defense >= SHAPE_THREE ? 950 : 0;
     return score;
@@ -139,9 +140,15 @@ int collect_quiet(const Board *board, Cell side, Move preferred,
     Cell opponent = opposite_color(side);
     int hint = board_in_bounds(preferred.row, preferred.col)
              ? preferred.row * GOBANG_SIZE + preferred.col : -1;
-    int check_black = side == CELL_BLACK && active_rules == RULE_RENJU;
-    MovePolicy policy;
-    if (active_rules == RULE_RENJU)
+    int renju = active_rules == RULE_RENJU;
+    int check_black = side == CELL_BLACK && renju;
+    const int *prior = NULL;
+#ifdef GOBANG_CUDA
+    if (ctx.hints)
+        prior = preview_policy(board, side);
+#endif
+    MovePolicy policy = {0};
+    if (renju && !prior)
         policy_prepare(board, side, &policy);
     uint64_t mask[4], top[GOBANG_CELLS];
     nearby_empty(board, mask);
@@ -155,8 +162,8 @@ int collect_quiet(const Board *board, Cell side, Move preferred,
             int score;
             if (hint == i)
                 score = AI_INF;
-            else if (active_rules == RULE_RENJU)
-                score = renju_priority(board, i, side, &policy);
+            else if (renju)
+                score = renju_priority(board, i, side, prior ? prior[i] : policy_score(board, i, &policy));
             else if (deep)
                 score = 2 * point_score_deep(board, row, col, side)
                       + point_score_deep(board, row, col, opponent);
