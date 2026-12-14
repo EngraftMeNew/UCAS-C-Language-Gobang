@@ -31,9 +31,12 @@ int time_is_up(void)
 int should_stop(void)
 {
     ctx.nodes++;
-    if ((ctx.nodes & 1023ULL) == 0 && time_is_up())
+    if ((ctx.nodes & 1023ULL) == 0)
     {
-        return 1;
+        if (time_is_up())
+            return 1;
+        if (ctx.root_bound && atomic_load_explicit(ctx.root_bound, memory_order_relaxed) > ctx.root_alpha)
+            ctx.restart_root = ctx.stopped = 1;
     }
     return ctx.stopped;
 }

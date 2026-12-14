@@ -23,7 +23,7 @@ int finish_iteration(Iteration *result, Move move, int score, int depth)
 
     if (abs(score) >= AI_MATE_THRESHOLD)
         ctx.stop_reason = AI_STOP_MATE;
-    else if (depth >= 16 && stable >= 3 && delta < 50)
+    else if (depth >= 20 && stable >= 4 && delta < 50)
         ctx.stop_reason = AI_STOP_STABLE;
     return ctx.stop_reason != AI_STOP_NONE;
 }
@@ -74,7 +74,8 @@ static int search_position(Board *board, Cell side, const AiConfig *config,
     if (AI_USE_DEFENSE && budget > 0 && !ctx.stopped)
     {
         if (vcf_search(board, side, budget, move) == 1 ||
-            (budget >= 500 && vct_search(board, side, 8, now_ms() + budget / 20.0, move) == 1))
+            (budget >= 500 && vct_search(board, side, AI_VCT_MAX_DEPTH,
+                                         now_ms() + budget / 20.0, move) == 1))
         {
             ctx.completed_depth = 1;
             ctx.stop_reason = AI_STOP_MATE;

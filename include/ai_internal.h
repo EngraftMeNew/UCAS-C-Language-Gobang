@@ -23,8 +23,10 @@
 #define AI_USE_DEFENSE 0
 #endif
 
-#define AI_ROOT_CANDIDATES 20
-#define AI_NODE_CANDIDATES 12
+#define AI_ROOT_CANDIDATES 32
+#define AI_DEFENSE_CANDIDATES 48
+#define AI_NODE_CANDIDATES 18
+#define AI_VCT_MAX_DEPTH 12
 
 typedef enum
 {
@@ -59,6 +61,8 @@ typedef struct
     unsigned long long tt_hits;
     unsigned long long cutoffs;
     int completed_depth;
+    _Atomic int *root_bound;
+    int root_alpha, restart_root;
 } SearchContext;
 
 typedef struct

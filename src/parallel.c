@@ -64,11 +64,6 @@ static void *parallel_worker_main(void *arg)
                                     depth, preferred, job->shared_alpha,
                                     &iter, &score);
         }
-        if (ctx.stopped)
-        {
-            ok = 0;
-        }
-
         job->ok = ok;
         if (ok)
         {
@@ -160,7 +155,7 @@ void search_parallel(const Board *board, Cell side, const AiConfig *config,
             if (!jobs[i].ok)
             {
                 all_ok = 0;
-                break;
+                continue;
             }
             if (best == NULL || jobs[i].best_score > best->best_score)
             {
@@ -168,7 +163,8 @@ void search_parallel(const Board *board, Cell side, const AiConfig *config,
             }
         }
 
-        if (!all_ok || best == NULL)
+        /* 尚未搜完其他候选时，只有已经搜出杀棋的着法可直接采用。 */
+        if (!best || (!all_ok && best->best_score < AI_MATE_THRESHOLD))
         {
             break;
         }

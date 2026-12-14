@@ -4,6 +4,7 @@
 
 #include "board.h"
 #include "patterns.h"
+#include "policy.h"
 
 /* 以空点为中心，两侧各四格，每格 2 位。第三种非空编码表示墙。 */
 typedef struct
@@ -146,6 +147,7 @@ void nearby_empty(const Board *board, uint64_t mask[4])
 
 static void build_patterns(void)
 {
+    policy_init();
     for (unsigned code = 0; code < 65536; code++)
     {
         priorities[code] = priority(code);

@@ -1,4 +1,5 @@
 #include "ai_internal.h"
+#include "policy.h"
 
 static int move_wins(const Board *board, int row, int col, Cell color)
 {
@@ -116,6 +117,18 @@ int has_winning_fork(const Board *board, Cell side, Move *move)
     return 0;
 }
 
+/* 排序分只用于选择搜索次序。保留主动做三、冲四及拦截复合威胁的加分，
+ * 平移后可用无符号键排序，仍低于置换表提示着的 AI_INF。 */
+static int renju_priority(const Board *board, int i, Cell side, const MovePolicy *policy)
+{
+    unsigned attack = shape_at(board, i, side);
+    unsigned defense = shape_at(board, i, opposite_color(side));
+    int score = 1000000 + policy_score(board, i, policy);
+    score += attack >= SHAPE_FOUR ? 4300 : attack >= SHAPE_THREE ? 2600 : 0;
+    score += defense >= SHAPE_FOUR + SHAPE_THREE ? 3900 : defense >= SHAPE_THREE ? 950 : 0;
+    return score;
+}
+
 /* 每个键按分数、中心距离、扫描顺序排序。低 8 位保存取反的格号，
  * 只为入选的前 limit 手展开坐标和分数。 */
 int collect_quiet(const Board *board, Cell side, Move preferred,
@@ -127,6 +140,9 @@ int collect_quiet(const Board *board, Cell side, Move preferred,
     int hint = board_in_bounds(preferred.row, preferred.col)
              ? preferred.row * GOBANG_SIZE + preferred.col : -1;
     int check_black = side == CELL_BLACK && active_rules == RULE_RENJU;
+    MovePolicy policy;
+    if (active_rules == RULE_RENJU)
+        policy_prepare(board, side, &policy);
     uint64_t mask[4], top[GOBANG_CELLS];
     nearby_empty(board, mask);
     int count = 0;
@@ -136,11 +152,17 @@ int collect_quiet(const Board *board, Cell side, Move preferred,
         {
             int i = 64 * w + __builtin_ctzll(bits);
             int row = i / GOBANG_SIZE, col = i % GOBANG_SIZE;
-            int attack = deep ? point_score_deep(board, row, col, side)
-                              : pattern_priority(shape_at(board, i, side));
-            int defense = deep ? point_score_deep(board, row, col, opponent)
-                               : pattern_priority(shape_at(board, i, opponent));
-            int score = hint == i ? AI_INF : 2 * attack + defense;
+            int score;
+            if (hint == i)
+                score = AI_INF;
+            else if (active_rules == RULE_RENJU)
+                score = renju_priority(board, i, side, &policy);
+            else if (deep)
+                score = 2 * point_score_deep(board, row, col, side)
+                      + point_score_deep(board, row, col, opponent);
+            else
+                score = 2 * pattern_priority(shape_at(board, i, side))
+                      + pattern_priority(shape_at(board, i, opponent));
             uint64_t key = ((uint64_t)score << 16) | point_tiebreaker(i);
             if (key <= cutoff)
                 continue;
